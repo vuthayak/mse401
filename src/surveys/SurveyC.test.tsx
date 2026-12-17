@@ -8,6 +8,9 @@ import type { FittingRoomCartStatus, UseFittingRoomCartResult } from '../lib/use
 
 vi.mock('motion/react', async () => import('../test/mocks/motion'));
 
+const yesName = 'Yes Back to your items';
+const noName = 'No See recommendations';
+
 const cartHook = {
   cart: makeCart({
     sessionToken: 'anon-session-token',
@@ -282,20 +285,25 @@ describe('FR-04a (Survey MVP built) - rate item attributes', () => {
       screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }),
     );
 
-    const yesBtn = await screen.findByRole('button', { name: 'Yes' });
+    const yesBtn = await screen.findByRole('button', { name: yesName });
+    const noBtn = screen.getByRole('button', { name: noName });
+    const expectCaptionsVisible = () => {
+      expect(within(yesBtn).getByText('Back to your items')).toBeVisible();
+      expect(within(noBtn).getByText('See recommendations')).toBeVisible();
+    };
     expect(yesBtn).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled();
+    expect(noBtn).toBeDisabled();
+    expectCaptionsVisible();
     expect(screen.getAllByRole('button', { pressed: false })).toHaveLength(20);
     expect(screen.getByText('$120.00 CAD')).toBeInTheDocument();
     expect(screen.getByText(/Rate Fabric/i)).toBeInTheDocument();
 
     await rateAllAxes(user);
     expect(yesBtn).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+    expect(noBtn).toBeEnabled();
+    expectCaptionsVisible();
     expect(fetchRecommendations).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(/Choose Yes or No to submit your feedback/i),
-    ).toHaveTextContent('You can view recommendations either way.');
+    expect(screen.getByText('Either answer saves your feedback.')).toBeVisible();
   });
 });
 
@@ -306,7 +314,7 @@ describe('FR-04b (Survey MVP built) - capture purchase intent', () => {
     await selectItemAndRate(user);
 
     await user.click(
-      screen.getByRole('button', { name: 'Yes' }),
+      screen.getByRole('button', { name: yesName }),
     );
 
     await waitFor(() => {
@@ -334,7 +342,7 @@ describe('FR-01a (Built) - dislike/rejection triggers recommendations', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -354,7 +362,7 @@ describe('FR-01b (MVP built) - up to 3 recommendations', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -384,7 +392,7 @@ describe('FR-01c (Almost complete) - in-stock recommendations only', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -401,7 +409,7 @@ describe('FR-01c (Almost complete) - in-stock recommendations only', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -420,7 +428,7 @@ describe('FR-01d (MVP built) - display recommendations on tablet', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -436,7 +444,7 @@ describe('View recommendations from the cart', () => {
     const user = userEvent.setup();
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     expect(await screen.findByText('Rated')).toBeVisible();
     view.unmount();
 
@@ -462,12 +470,12 @@ describe('View recommendations from the cart', () => {
     cartHook.cart.items.push(jacket);
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     await user.click(await screen.findByRole('button', { name: /Give feedback on Adidas/i }));
     for (const name of ['Fabric: Like it', 'Fit: A bit loose', 'Colour: Neutral', 'Price: Too high']) {
       await user.click(screen.getByRole('button', { name }));
     }
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     expect(fetchRecommendations).not.toHaveBeenCalled();
 
     for (const [item, ratings] of [
@@ -492,7 +500,7 @@ describe('View recommendations from the cart', () => {
     const user = userEvent.setup();
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: noName }));
     const request = { name: /Request the Essential Full-Zip Hoodie/i };
     await user.click(await screen.findByRole('button', request));
     expect(await screen.findByText('Request sent')).toBeVisible();
@@ -522,7 +530,7 @@ describe('View recommendations from the cart', () => {
     const user = userEvent.setup();
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     fetchRecommendations.mockReturnValueOnce(new Promise(() => {}));
     await user.click(await screen.findByRole('button', { name: 'View recommendations' }));
     expect(await screen.findByText('Finding your alternatives')).toBeVisible();
@@ -600,7 +608,7 @@ describe('FR-07 (Almost complete) - request a different size', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -672,7 +680,7 @@ describe('NFR-04 (Built) - accessible survey controls', () => {
     await user.click(fabric);
     expect(fabric).toHaveAttribute('aria-pressed', 'true');
 
-    const yesBtn = screen.getByRole('button', { name: 'Yes' });
+    const yesBtn = screen.getByRole('button', { name: yesName });
     expect(yesBtn).toHaveAttribute('aria-describedby');
     await rateAllAxes(user);
     await user.click(screen.getByRole('button', { name: 'Fabric: Neutral' }));
@@ -692,7 +700,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     const finish = pendingSave();
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: noName }));
 
     expect(await screen.findByText('Option 1')).toBeInTheDocument();
     expect(screen.getByText('Need a different size?')).toBeInTheDocument();
@@ -712,14 +720,14 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistSurveyCResponse.mockResolvedValueOnce({ status });
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText(/saved/i)).not.toBeInTheDocument();
     expect(cartHook.markItemStatus).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Fabric: Love it' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back to your items' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: noName })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Retry save' }));
 
     expect(await screen.findByText('Your items')).toBeInTheDocument();
@@ -733,7 +741,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     cartHook.markItemStatus.mockResolvedValueOnce(false);
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not update your item');
     await user.click(screen.getByRole('button', { name: 'Retry save' }));
     expect(await screen.findByText('Your items')).toBeInTheDocument();
@@ -746,7 +754,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     const finish = pendingSave();
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: noName }));
     cartHook.status = 'error';
     view.rerender(<SurveyC />);
     expect(screen.getByText('Saving your feedback…')).toBeInTheDocument();
@@ -770,7 +778,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistItemRequest.mockResolvedValueOnce({ status: 'skipped', reason: 'not_configured' });
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'No' }));
+    await user.click(screen.getByRole('button', { name: noName }));
     expect(await screen.findByText('No alternatives available')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Request size S of Nike/i }));
     expect(await screen.findByText('Try again')).toBeInTheDocument();
@@ -788,7 +796,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'No',
+        name: noName,
       }),
     );
 
@@ -828,14 +836,14 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistSurveyCResponse.mockRejectedValueOnce(new Error('Offline'));
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(screen.getByRole('button', { name: yesName }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     view.unmount();
 
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await acknowledgePrivacy(user);
     await user.click(screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }));
-    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: yesName })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Retry save' })).not.toBeInTheDocument();
     expect(persistSurveyCResponse).toHaveBeenCalledOnce();
   });

@@ -252,10 +252,22 @@
 .feedback-help { font-size: 16px; color: var(--secondary); margin: 0; }
 .feedback-intent .intent-choices {
   grid-area: 1 / 2 / 3 / 3;
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  width: 400px;
 }
-.shopper .intent-choices .choice-btn { min-width: 104px; min-height: 52px; font-size: 18px; }
+.shopper .intent-choices .choice-btn {
+  min-height: 66px;
+  padding: 8px;
+  font-size: 19px;
+}
+.intent-next {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 500;
+}
 .feedback-intent > :last-child:not(.intent-choices) { grid-column: 1 / -1; }
 
 /* Alternatives and request receipt */
@@ -310,6 +322,11 @@
   .scale-row .scale-option-label { font-size: 15px; }
 }
 
+@media (max-width: 920px) {
+  .feedback-intent { grid-template-columns: 1fr; }
+  .feedback-intent .intent-choices { grid-area: auto; width: 100%; margin-top: 8px; }
+}
+
 @media (min-width: 736px) and (max-width: 920px) {
   .shopper .recommender-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   .shopper .recommender-card .product-header-thumb { height: 106px; }
@@ -328,9 +345,7 @@
   .cart-item-actions { gap: 10px; }
   .room-bar { min-height: 56px; padding-block: 4px; }
   .scale-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .feedback-intent { grid-template-columns: 1fr; }
-  .feedback-intent .intent-choices { grid-area: auto; margin-top: 8px; }
-  .shopper .intent-choices .choice-btn, .cart-item-actions button:not(.cart-item-skip) { flex: 1; }
+  .cart-item-actions button:not(.cart-item-skip) { flex: 1; }
   .shopper .finish-visit { width: 100%; }
   .shopper .visit-intro, .shopper .visit-complete, .shopper .survey-main:has(.cart-waiting) { bottom: 0; }
 }
@@ -346,6 +361,10 @@
   .shopper .recommender-list { grid-template-columns: 1fr; }
   .shopper .recommender-header { align-items: start; flex-direction: column; }
   .shopper .size-chip { padding-inline: 12px; }
+}
+
+@media (max-width: 415px) {
+  .feedback-intent .intent-choices { grid-template-columns: 1fr; }
 }
 
 @media (max-height: 800px) and (min-width: 736px) {

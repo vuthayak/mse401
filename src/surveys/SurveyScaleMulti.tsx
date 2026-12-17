@@ -59,7 +59,7 @@ function stepAnnouncement(step: SurveyStep, showingRecommender: boolean): string
 
 function formatMissingHelp(missingLabels: string[]): string {
   if (missingLabels.length === 0) {
-    return 'Choose Yes or No to submit your feedback. You can view recommendations either way.';
+    return 'Either answer saves your feedback.';
   }
   if (missingLabels.length === 1) {
     return `Rate ${missingLabels[0]} before answering.`;
@@ -531,7 +531,10 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
                 aria-describedby="feedback-help"
                 onClick={() => handleIntent(decision)}
               >
-                {decision === 'YES' ? 'Yes' : 'No'}
+                {decision === 'YES' ? 'Yes' : 'No'}{' '}
+                <span className="intent-next">
+                  {decision === 'YES' ? 'Back to your items' : 'See recommendations'}
+                </span>
               </button>
             ))}
           </div>
