@@ -1,5 +1,7 @@
 # Survey Specification Sheet
 
+> Original capstone proposal. See the [current survey flow](README.md#using-the-demo) for the implemented version.
+
 **Purpose:** This specification sheet serves as an execution-ready technical prompt for a downstream Large Language Model (LLM). It provides the exact guardrails, survey methodology constraints, architectural logic, and output schemas required to dynamically generate user-facing micro-surveys that flexibly capture both positive affinity and negative friction for an inline, per-item product view inside a physical retail digital fitting room stall.
 
 ## 1. Survey Sequence + Logical Flow Architecture

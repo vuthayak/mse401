@@ -1,11 +1,10 @@
-import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { PersistOutcome } from './persistSurvey';
 import {
-  subscribeToTables,
+  subscribeToTable,
   type ConnectionMode,
   type SubscribeHandle,
 } from './realtimeSubscription';
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, isOnline, OfflineError, withRetry } from './withRetry';
 
 export type { ConnectionMode, SubscribeHandle };
@@ -101,10 +100,6 @@ export async function fetchRoomRequests(
   storeId = 'kw-flagship',
   signal?: AbortSignal,
 ): Promise<RoomRequestsOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'unavailable', reason: 'not_configured' };
@@ -147,10 +142,6 @@ export async function setRequestStatus(
   requestId: string,
   status: RequestStatus,
 ): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'skipped', reason: 'not_configured' };
@@ -198,13 +189,10 @@ export function subscribeToRequests({
   onChange,
   onConnectionChange,
 }: SubscribeOptions): SubscribeHandle {
-  return subscribeToTables({
+  return subscribeToTable({
     channel: 'attendant-item-requests',
-    tables: ['item_requests'],
+    table: 'item_requests',
     onChange,
     onConnectionChange,
   });
 }
-
-// Keep RealtimeChannel import available for type compatibility if needed.
-export type { RealtimeChannel };

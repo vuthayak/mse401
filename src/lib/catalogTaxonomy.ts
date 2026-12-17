@@ -1,4 +1,4 @@
-import { catalogImageUrl } from './recommendItem';
+import { catalogImageUrl } from './catalogImage';
 
 /**
  * Cascading catalog hierarchy for the insights dashboard, mirroring how an
@@ -8,9 +8,8 @@ import { catalogImageUrl } from './recommendItem';
  *
  * Ids, labels and prices mirror the Supabase catalog seeded by
  * supabase/recommender-seed.sql: SKU ids are `styles.style_id`, variation ids
- * are `sku_variations.variation_id`, and prices are `unit_price`. Keeping them
- * identical means a figure on this dashboard and a price in a recommendation
- * can never disagree.
+ * are `sku_variations.variation_id`. Seed prices support test fixtures only.
+ * The dashboard and CSV use the current catalog price returned by the RPC.
  *
  * The tree is built from the full 23-colourway catalog (21 styles × sizes →
  * 69 variation leaves).

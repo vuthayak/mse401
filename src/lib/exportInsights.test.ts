@@ -1,48 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { resolveCatalogPath } from './catalogTaxonomy';
 import {
   buildCategoryExportSheets,
   buildHomeExportSheets,
   categoryExportFilename,
+  downloadInsightsWorkbook,
   homeExportFilename,
   periodLabel,
 } from './exportInsights';
 import type { SurveyCInsightRow } from './fetchSurveyCInsights';
-
-/** Build one aggregate fact as if returned by get_survey_c_insights_rows(). */
-function fact(
-  overrides: {
-    selected_item: string;
-    created_at: string;
-    intent: 'YES' | 'NO';
-    fabric: number;
-    fit: number;
-    colour: number;
-    price: number;
-    response_count?: number;
-  },
-): SurveyCInsightRow {
-  const n = overrides.response_count ?? 1;
-  const { fabric, fit, colour, price } = overrides;
-  return {
-    created_at: overrides.created_at,
-    selected_item: overrides.selected_item,
-    intent: overrides.intent,
-    response_count: n,
-    sum_fabric: fabric * n,
-    sum_fit: fit * n,
-    sum_colour: colour * n,
-    sum_price: price * n,
-    unhappy_fabric: fabric <= 2 ? n : 0,
-    unhappy_fit: fit <= 2 ? n : 0,
-    unhappy_colour: colour <= 2 ? n : 0,
-    unhappy_price: price <= 2 ? n : 0,
-    happy_fabric: fabric >= 4 ? n : 0,
-    happy_fit: fit >= 4 ? n : 0,
-    happy_colour: colour >= 4 ? n : 0,
-    happy_price: price >= 4 ? n : 0,
-  };
-}
+import { makeInsightFact as fact } from '../test/fixtures';
 
 /** Fixed "now" for period filtering: 2026-07-27 UTC. */
 const NOW = new Date('2026-07-27T12:00:00.000Z');
@@ -145,12 +112,12 @@ describe('buildHomeExportSheets', () => {
     expect(browse.rows[3]).toEqual([
       'Category',
       'Try-ons',
-      'Conversion %',
+      'Purchase intent %',
     ]);
 
     const top = sheets[3];
     expect(top.rows[1][0]).toBe('Period: All time');
-    expect(String(top.rows[2][0])).toMatch(/^Store avg conversion:/);
+    expect(String(top.rows[2][0])).toMatch(/^Store avg purchase intent:/);
 
     const worst = sheets[4];
     expect(worst.rows[1][0]).toBe('Period: All time');
@@ -202,6 +169,17 @@ describe('buildHomeExportSheets', () => {
     expect(oneMonth[0].rows[4][1]).toBe(3);
   });
 
+  it('keeps distinct estimates in CAD, ISO dates and gaps for unsampled days', () => {
+    const sheets = buildHomeExportSheets(FIXTURE, undefined, NOW);
+    const [exec, volume] = sheets;
+    expect(exec.rows).toContainEqual(['Purchase intent', '66.7%', '2 of 3 intended to buy']);
+    expect(exec.rows).toContainEqual(['Est. “No” value (CAD)', 55, expect.stringContaining('Sales are unverified')]);
+    expect(exec.rows).toContainEqual(['Est. “Yes” value (CAD)', 185, '']);
+    expect(volume.rows).toContainEqual(['2026-07-24', 1, 0, '0%']);
+    expect(volume.rows).toContainEqual(['2026-07-26', 0, 0, '']);
+    expect(JSON.stringify(sheets)).not.toMatch(/lost revenue|realized|buyers|conversion/i);
+  });
+
   it('handles empty rows without throwing', () => {
     const sheets = buildHomeExportSheets([], undefined, NOW);
     expect(sheets).toHaveLength(5);
@@ -244,6 +222,27 @@ describe('buildCategoryExportSheets', () => {
     expect(sheets.some((s) => s.name === 'Child categories')).toBe(false);
   });
 
+  it('uses changed catalog prices for estimates, SKU rankings and variations', () => {
+    const rows = [{ ...FIXTURE[0], response_count: 2, unit_price: 91.25 }];
+    const [exec, , , top] = buildHomeExportSheets(rows, undefined, NOW);
+    const path = resolveCatalogPath(['jackets', 'windbreakers', 'nike-windrunner'])!;
+    const [summary, , variations] = buildCategoryExportSheets(rows, path);
+    for (const sheet of [exec, summary]) {
+      expect(sheet.rows).toContainEqual(['Est. “Yes” value (CAD)', 182.5, '']);
+    }
+    expect(top.rows.at(-1)?.[6]).toEqual(182.5);
+    expect(variations.rows.find(([label]) => label === 'Black · M')?.[1]).toBe(91.25);
+    expect(variations.rows.find(([label]) => label === 'Black · S')?.[1]).toBe('');
+  });
+
+  it('exports ranked fit health and distinguishes overall issues from No responses', () => {
+    const path = resolveCatalogPath(['hoodies'])!;
+    const [summary, health] = buildCategoryExportSheets(FIXTURE, path);
+    expect(summary.rows).toContainEqual(['Top issue among “No”', 'Fit', expect.stringContaining('loose or tight')]);
+    expect(health.rows.slice(-4)[0]).toEqual(['Fit', 2, '100%', '100%']);
+    expect(health.rows).toContainEqual(['Fabric', 3, '50%', '100%']);
+  });
+
   it('skips attribute health when category has no responses', () => {
     const path = resolveCatalogPath(['hoodies']);
     const sheets = buildCategoryExportSheets([], path!);
@@ -267,5 +266,30 @@ describe('filenames', () => {
     expect(categoryExportFilename(path, NOW)).toBe(
       'fitting-room-insights-hoodies-zip-hoodies-2026-07-27.csv',
     );
+  });
+});
+
+describe('CSV download', () => {
+  it('preserves Unicode, quoted labels, newlines and fractional prices', async () => {
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      downloadInsightsWorkbook([
+        { name: 'Variations', rows: [['Blue, "fitted" · M', 29.95], ['One\nTwo']] },
+      ], 'example.csv');
+      const blob = createUrl.mock.calls[0][0] as Blob;
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(blob);
+      });
+      expect(text).toBe('# Variations\r\n"Blue, ""fitted"" · M",29.95\r\n"One\nTwo"');
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(revokeUrl).toHaveBeenCalledWith('blob:test');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

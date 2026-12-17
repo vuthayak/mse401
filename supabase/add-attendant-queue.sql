@@ -1,6 +1,7 @@
 -- Fitting-room attendant queue — room column, staff RPCs, Realtime.
--- Run after add-item-requests-table.sql (and recommender-schema.sql so
--- catalog_variations exists). Safe to re-run.
+-- Run after add-item-requests-table.sql and add-fitting-room-carts.sql.
+-- A check-in issues a fresh session token per visit. It links the queue to
+-- the active cart, not an authenticated identity. Safe to re-run.
 
 -- ---------------------------------------------------------------------------
 -- Columns
@@ -26,6 +27,43 @@ alter table public.item_requests
 create index if not exists item_requests_pending_room_idx
   on public.item_requests (fitting_room)
   where status = 'pending';
+
+-- Enforce the same idle deadline as expire_idle_fitting_room_carts even
+-- before the next cart read or retention sweep marks the cart cleared.
+create or replace view public.active_request_carts
+with (security_invoker = true) as
+select id, store_id, fitting_room, session_token, created_at
+from public.fitting_room_carts
+where cleared_at is null and finished_at is null
+  and last_activity_at > now() - interval '10 minutes';
+
+grant select on public.active_request_carts to anon;
+
+-- Kiosks use the source variation in the cart, including after it is rated.
+-- Check current inventory when requesting. Staff can still mark a request
+-- out of stock if the last unit sells after the request was accepted.
+drop policy if exists "anon_insert_item_requests" on public.item_requests;
+create policy "anon_insert_item_requests" on public.item_requests
+  for insert to anon with check (
+    status = 'pending' and fulfilled_at is null and created_at = now()
+    and exists (
+      select 1
+      from public.active_request_carts c
+      join public.fitting_room_cart_items ci on ci.cart_id = c.id
+      join public.sku_variations src on src.variation_id = ci.variation_id
+      join public.store_inventory i on i.store_id = c.store_id
+      join public.sku_variations target on target.variation_id = i.variation_id
+      where c.store_id = item_requests.store_id
+        and c.fitting_room = item_requests.fitting_room
+        and c.session_token = item_requests.session_token
+        and src.variation_id = item_requests.source_survey_item_id
+        and target.variation_id = item_requests.variation_id
+        and target.variation_id <> src.variation_id
+        and target.size = item_requests.size and i.quantity > 0
+        and (item_requests.request_kind <> 'size_swap' or
+          (target.style_id = src.style_id and target.color_id = src.color_id and target.size <> src.size))
+    )
+  );
 
 -- ---------------------------------------------------------------------------
 -- Staff-safe read: pending + recently handled, with catalog joins
@@ -54,7 +92,7 @@ returns table (
 language sql
 stable
 security definer
-set search_path = public, extensions
+set search_path = ''
 as $$
   select
     ir.id,
@@ -73,6 +111,9 @@ as $$
     ir.source_survey_item_id,
     src.title as source_title
   from public.item_requests ir
+  join public.active_request_carts c
+    on c.store_id = ir.store_id and c.fitting_room = ir.fitting_room
+   and c.session_token = ir.session_token and c.created_at <= ir.created_at
   join public.catalog_variations cv
     on cv.variation_id = ir.variation_id
   left join lateral (
@@ -104,16 +145,16 @@ create or replace function public.set_request_status(
 returns public.item_requests
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   updated public.item_requests;
 begin
-  if p_status not in ('pending', 'fulfilled', 'cancelled') then
+  if p_status is null or p_status not in ('pending', 'fulfilled', 'cancelled') then
     raise exception 'invalid status: %', p_status;
   end if;
 
-  update public.item_requests
+  update public.item_requests ir
   set
     status = p_status,
     fulfilled_at = case
@@ -121,11 +162,18 @@ begin
       when status = 'pending' then now()
       else coalesce(fulfilled_at, now())
     end
-  where id = p_request_id
+  where ir.id = p_request_id
+    and exists (
+      select 1 from public.active_request_carts c
+      where c.store_id = ir.store_id and c.fitting_room = ir.fitting_room
+        and c.session_token = ir.session_token and c.created_at <= ir.created_at
+      -- Serialize this action with concurrent clears and reassignments.
+      for share
+    )
   returning * into updated;
 
   if updated.id is null then
-    raise exception 'request not found: %', p_request_id;
+    raise exception 'Request is no longer active.';
   end if;
 
   return updated;
@@ -148,7 +196,11 @@ create policy "anon_select_item_requests"
   as permissive
   for select
   to anon
-  using (true);
+  using (exists (
+    select 1 from public.active_request_carts c
+    where c.store_id = item_requests.store_id and c.fitting_room = item_requests.fitting_room
+      and c.session_token = item_requests.session_token and c.created_at <= item_requests.created_at
+  ));
 
 do $$
 begin

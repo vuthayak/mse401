@@ -1,6 +1,5 @@
-import type { PersistOutcome } from './persistSurvey';
-import { getSupabase, isSupabaseConfigured } from './supabase';
-import { errorMessage, isOnline, OfflineError, withRetry } from './withRetry';
+import { getSupabase } from './supabase';
+import { errorMessage, withRetry } from './withRetry';
 
 export interface CatalogVariation {
   variationId: string;
@@ -113,10 +112,6 @@ export async function fetchCatalogItems(
   storeId = 'kw-flagship',
   signal?: AbortSignal,
 ): Promise<CatalogItemsOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'unavailable', reason: 'not_configured' };
@@ -154,7 +149,3 @@ export async function fetchCatalogItems(
     };
   }
 }
-
-/** Convenience re-export so callers can surface assign errors uniformly. */
-export type AssignPersistOutcome = PersistOutcome;
-export { isOnline, OfflineError };

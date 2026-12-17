@@ -83,7 +83,7 @@ export function SurveyB() {
   };
 
   // Survey B is an unrouted thumbs-up/down variant kept for reference. Live
-  // recommendations run through Survey C, which calls the recommender API.
+  // recommendations run through Survey C, which queries stock in Supabase.
   if (step === 'result' && response && selectedItem) {
     return (
       <div className="app-shell" style={{ background: '#f5efe6' }}>

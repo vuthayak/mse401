@@ -1,17 +1,6 @@
 import type { AttributeKey, ScaleRating } from '../types/survey';
-import { errorMessage, withRetry, TimeoutError } from './withRetry';
-
-/**
- * Client for the two-stage recommender API (see backend/README.md).
- *
- * GitHub Pages is static, so the service runs on its own host and the base URL
- * arrives at build time via VITE_RECOMMENDER_API_URL. When it is absent the
- * survey still works end to end — the result screen just reports that
- * recommendations are unavailable instead of inventing one.
- */
-
-/** Free-tier hosting sleeps when idle, so the first request can be slow. */
-const REQUEST_TIMEOUT_MS = 25_000;
+import { getSupabase } from './supabase';
+import { OfflineError, TimeoutError, withRetry } from './withRetry';
 
 export interface RecommendedItem {
   itemId: string;
@@ -23,26 +12,18 @@ export interface RecommendedItem {
   materialLabel: string;
   apparelType: string;
   price: number;
-  /** Relative to the Vite base URL, e.g. "items/black-zip-hoodie.png". */
   imagePath: string;
   reasons: string[];
   matchedRules: string[];
   inStock: number;
 }
 
-export interface CurrentItem {
-  itemId: string;
-  title: string;
-  brand: string;
-  size: string;
-  price: number;
-  imagePath: string;
-}
+type CurrentItem = Pick<RecommendedItem, 'itemId' | 'title' | 'brand' | 'size' | 'price' | 'imagePath'>;
 
 export interface RecommendationResult {
   currentItem: CurrentItem;
   items: RecommendedItem[];
-  strategy: 'llm' | 'vector' | 'heuristic';
+  strategy: 'heuristic';
   latencyMs: number;
 }
 
@@ -51,154 +32,112 @@ export type RecommendationOutcome =
   | { status: 'unavailable'; reason: 'not_configured' }
   | { status: 'error'; message: string };
 
-interface ApiItem {
+interface CatalogRow {
   item_id: string;
-  style_id: string;
   title: string;
   brand: string;
   size: string;
+  price: number;
+  image_path: string;
+}
+
+interface Match extends CatalogRow {
+  style_id: string;
   color_label: string;
   material_label: string;
   apparel_type: string;
-  price: number;
-  image_path: string;
-  reasons?: string[];
-  matched_rules?: string[];
-  in_stock?: number;
+  reasons: string[];
+  matched_rules: string[];
+  in_stock: number;
 }
 
-interface ApiResponse {
-  current_item: ApiItem;
-  recommendations: ApiItem[];
-  strategy: RecommendationResult['strategy'];
-  latency_ms: number;
+interface RecommendationRows {
+  current_item: CatalogRow;
+  recommendations: Match[];
 }
 
-/** Resolve a catalog image path against the deployed base URL. */
-export function catalogImageUrl(imagePath: string): string {
-  return `${import.meta.env.BASE_URL}${imagePath}`;
-}
-
-function toItem(raw: ApiItem): RecommendedItem {
+function toItem(row: CatalogRow): CurrentItem {
   return {
-    itemId: raw.item_id,
-    styleId: raw.style_id,
-    title: raw.title,
-    brand: raw.brand,
-    size: raw.size,
-    colorLabel: raw.color_label,
-    materialLabel: raw.material_label,
-    apparelType: raw.apparel_type,
-    price: raw.price,
-    imagePath: raw.image_path,
-    reasons: raw.reasons ?? [],
-    matchedRules: raw.matched_rules ?? [],
-    inStock: raw.in_stock ?? 0,
+    itemId: row.item_id,
+    title: row.title,
+    brand: row.brand,
+    size: row.size,
+    price: Number(row.price),
+    imagePath: row.image_path,
   };
 }
 
-export interface RecommendParams {
-  sessionToken: string;
+interface RecommendParams {
   selectedItemId: string;
   ratings: Record<AttributeKey, ScaleRating>;
-  limit?: number;
   signal?: AbortSignal;
 }
 
+/** Only the variation and ratings leave the kiosk for matching. */
 export async function fetchRecommendations({
-  sessionToken,
   selectedItemId,
   ratings,
-  limit = 3,
   signal,
 }: RecommendParams): Promise<RecommendationOutcome> {
-  const baseUrl = import.meta.env.VITE_RECOMMENDER_API_URL;
-  if (!baseUrl) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
+  const supabase = getSupabase();
+  if (!supabase) return { status: 'unavailable', reason: 'not_configured' };
 
+  const started = performance.now();
   try {
-    const payload = await withRetry(
+    const rows = await withRetry(
       async (attemptSignal) => {
-        const response = await fetch(
-          `${baseUrl.replace(/\/$/, '')}/recommend`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              session_token: sessionToken,
-              selected_item_id: selectedItemId,
-              fabric: ratings.fabric,
-              fit: ratings.fit,
-              colour: ratings.colour,
-              price: ratings.price,
-              limit,
-            }),
-            signal: attemptSignal,
-          },
-        );
-
-        if (!response.ok) {
-          if (import.meta.env.DEV) {
-            const detail = await response.text();
-            console.error('recommender_error', response.status, detail);
-          } else {
-            console.error('recommender_error', response.status);
-          }
-
-          // 4xx (except 408/429) are not retryable — throw a marked error.
-          const err = new Error(
-            response.status === 404
-              ? 'No in-stock alternatives were found for this item.'
-              : 'The recommendation service is unavailable right now.',
-          ) as Error & { status: number };
-          err.status = response.status;
-          throw err;
-        }
-
-        return (await response.json()) as ApiResponse;
+        const { data, error } = await supabase
+          .rpc('recommend_items', {
+            p_variation_id: selectedItemId,
+            p_fabric: ratings.fabric,
+            p_fit: ratings.fit,
+            p_colour: ratings.colour,
+            p_price: ratings.price,
+          })
+          .abortSignal(attemptSignal);
+        if (error) throw error;
+        return data as RecommendationRows | null;
       },
-      { signal, timeoutMs: REQUEST_TIMEOUT_MS },
+      // Two short attempts plus at most 500 ms of backoff for the five-second target.
+      { signal, timeoutMs: 2_000, maxAttempts: 2 },
     );
+
+    if (!rows || rows.current_item?.item_id !== selectedItemId) {
+      return { status: 'error', message: 'This item is unavailable in the catalog.' };
+    }
+    const items = rows.recommendations
+      .filter((row) => row.in_stock > 0 && row.item_id !== selectedItemId)
+      .slice(0, 3)
+      .map((row) => ({
+        ...toItem(row),
+        styleId: row.style_id,
+        colorLabel: row.color_label,
+        materialLabel: row.material_label,
+        apparelType: row.apparel_type,
+        reasons: row.reasons,
+        matchedRules: row.matched_rules,
+        inStock: row.in_stock,
+      }));
 
     return {
       status: 'ok',
       result: {
-        currentItem: {
-          itemId: payload.current_item.item_id,
-          title: payload.current_item.title,
-          brand: payload.current_item.brand,
-          size: payload.current_item.size,
-          price: payload.current_item.price,
-          imagePath: payload.current_item.image_path,
-        },
-        items: payload.recommendations.map(toItem),
-        strategy: payload.strategy,
-        latencyMs: payload.latency_ms,
+        currentItem: toItem(rows.current_item),
+        items,
+        strategy: 'heuristic',
+        latencyMs: Math.round(performance.now() - started),
       },
     };
   } catch (error) {
-    if (signal?.aborted) {
-      return { status: 'error', message: 'Request cancelled.' };
-    }
-    if (import.meta.env.DEV) {
-      console.error('recommender_request_failed', error);
-    }
-    const timedOut = error instanceof TimeoutError;
-    const status =
-      error && typeof error === 'object' && 'status' in error
-        ? (error as { status?: number }).status
-        : undefined;
+    if (signal?.aborted) return { status: 'error', message: 'Request cancelled.' };
+    if (import.meta.env.DEV) console.error('recommend_items_error', error);
     return {
       status: 'error',
-      message: timedOut
-        ? 'The recommendation service took too long to respond.'
-        : errorMessage(
-            error,
-            status === 404
-              ? 'No in-stock alternatives were found for this item.'
-              : 'Could not reach the recommendation service.',
-          ),
+      message: error instanceof TimeoutError
+        ? 'Checking alternatives took too long.'
+        : error instanceof OfflineError
+          ? 'No connection. Alternatives are unavailable offline.'
+          : 'Could not check alternatives right now.',
     };
   }
 }

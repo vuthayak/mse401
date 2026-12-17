@@ -19,6 +19,10 @@ create table if not exists public.fitting_room_carts (
   session_token text not null
 );
 
+-- Previous versions marked a finished visit without releasing the room.
+update public.fitting_room_carts set cleared_at = finished_at
+where finished_at is not null and cleared_at is null;
+
 -- One active (uncleared) cart per room at a store.
 create unique index if not exists fitting_room_carts_active_room_idx
   on public.fitting_room_carts (store_id, fitting_room)
@@ -79,9 +83,9 @@ set search_path = public
 as $$
 begin
   update public.fitting_room_carts
-  set cleared_at = now()
+  set cleared_at = last_activity_at + interval '10 minutes'
   where cleared_at is null
-    and last_activity_at < now() - interval '10 minutes'
+    and last_activity_at <= now() - interval '10 minutes'
     and (p_store_id is null or store_id = p_store_id);
 end;
 $$;
@@ -107,7 +111,7 @@ set search_path = public
 as $$
 declare
   new_cart_id uuid;
-  i integer;
+  target_store text := coalesce(p_store_id, 'kw-flagship');
 begin
   if p_fitting_room is null or p_fitting_room < 1 or p_fitting_room > 5 then
     raise exception 'invalid fitting room: %', p_fitting_room;
@@ -119,6 +123,17 @@ begin
 
   if p_variation_ids is null or cardinality(p_variation_ids) = 0 then
     raise exception 'at least one variation_id is required';
+  end if;
+
+  -- Serialize assignments to the same room. Retrying after a lost reply
+  -- must not create a second visit or clear a newer shopper's cart.
+  perform pg_advisory_xact_lock(hashtext(target_store), p_fitting_room::integer);
+  select id into new_cart_id from public.fitting_room_carts
+    where store_id = target_store and fitting_room = p_fitting_room
+      and session_token = p_session_token
+    order by created_at desc limit 1;
+  if found then
+    return new_cart_id;
   end if;
 
   -- Clear any active cart for this room (new assignment replaces it).
@@ -142,20 +157,9 @@ begin
   )
   returning id into new_cart_id;
 
-  for i in 1 .. cardinality(p_variation_ids) loop
-    insert into public.fitting_room_cart_items (
-      cart_id,
-      variation_id,
-      position,
-      status
-    )
-    values (
-      new_cart_id,
-      p_variation_ids[i],
-      (i - 1)::smallint,
-      'pending'
-    );
-  end loop;
+  insert into public.fitting_room_cart_items (cart_id, variation_id, position)
+  select new_cart_id, item, (ordinal - 1)::smallint
+  from unnest(p_variation_ids) with ordinality as items(item, ordinal);
 
   return new_cart_id;
 end;
@@ -194,24 +198,41 @@ $$;
 grant execute on function public.clear_room_cart(smallint, text)
   to anon, authenticated, service_role;
 
+-- Check the specific visit so a delayed retry cannot clear the next shopper.
+create or replace function public.clear_cart(p_cart_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.fitting_room_carts set cleared_at = now()
+  where id = p_cart_id and cleared_at is null;
+  return found or exists (
+    select 1 from public.fitting_room_carts
+    where id = p_cart_id and cleared_at is not null
+  );
+end;
+$$;
+revoke execute on function public.clear_cart(uuid) from public;
+grant execute on function public.clear_cart(uuid) to anon, authenticated, service_role;
+
 create or replace function public.finish_cart(p_cart_id uuid)
 returns boolean
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare
-  updated_count integer;
 begin
   update public.fitting_room_carts
-  set
-    finished_at = coalesce(finished_at, now()),
-    last_activity_at = now()
-  where id = p_cart_id
-    and cleared_at is null;
+  set finished_at = now(), cleared_at = now(), last_activity_at = now()
+  where id = p_cart_id and cleared_at is null;
 
-  get diagnostics updated_count = row_count;
-  return updated_count > 0;
+  -- A retry of an acknowledged finish is safe, even after re-assignment.
+  return found or exists (
+    select 1 from public.fitting_room_carts
+    where id = p_cart_id and finished_at is not null
+  );
 end;
 $$;
 
@@ -230,7 +251,8 @@ begin
   update public.fitting_room_carts
   set last_activity_at = now()
   where id = p_cart_id
-    and cleared_at is null;
+    and cleared_at is null
+    and last_activity_at > now() - interval '10 minutes';
 
   get diagnostics updated_count = row_count;
   return updated_count > 0;
@@ -251,7 +273,6 @@ set search_path = public
 as $$
 declare
   target_cart_id uuid;
-  updated_count integer;
 begin
   if p_status not in ('pending', 'rated', 'skipped') then
     raise exception 'invalid cart item status: %', p_status;
@@ -265,19 +286,18 @@ begin
     raise exception 'cart item not found: %', p_item_id;
   end if;
 
-  update public.fitting_room_cart_items
-  set status = p_status
-  where id = p_item_id;
-
-  get diagnostics updated_count = row_count;
-
-  -- Shopper action: bump idle timer.
+  -- Lock and check the parent before accepting a late write. Its update
+  -- also signals the room subscription after this transaction commits.
   update public.fitting_room_carts
   set last_activity_at = now()
-  where id = target_cart_id
-    and cleared_at is null;
+  where id = target_cart_id and cleared_at is null
+    and last_activity_at > now() - interval '10 minutes';
+  if not found then
+    return false;
+  end if;
 
-  return updated_count > 0;
+  update public.fitting_room_cart_items set status = p_status where id = p_item_id;
+  return found;
 end;
 $$;
 

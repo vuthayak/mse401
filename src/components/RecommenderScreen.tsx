@@ -5,14 +5,10 @@ import {
   RequestItemButton,
   type RequestButtonStatus,
 } from './RequestItemButton';
-import { SaveStatus } from './SaveStatus';
+import { SaveStatus, type SaveOutcome } from './SaveStatus';
 import { SizeRequestPanel } from './SizeRequestPanel';
-import type { PersistOutcome } from '../lib/persistSurvey';
-import {
-  catalogImageUrl,
-  type RecommendationResult,
-  type RecommendedItem,
-} from '../lib/recommendItem';
+import { catalogImageUrl } from '../lib/catalogImage';
+import type { RecommendationResult, RecommendedItem } from '../lib/recommendItem';
 import { persistItemRequest, type ItemRequestKind } from '../lib/itemRequests';
 import { DEFAULT_FITTING_ROOM } from '../lib/fittingRoom';
 import type { SizeOption, SizeOptionsOutcome } from '../lib/fetchSizeOptions';
@@ -50,12 +46,12 @@ interface RecommenderScreenProps {
   sessionToken: string;
   /** Fitting room this kiosk is assigned to (1–5). */
   fittingRoom?: number;
-  saveOutcome: PersistOutcome | null;
+  saveOutcome: SaveOutcome | null;
   saving?: boolean;
   onRetrySave?: () => void;
   retryDisabled?: boolean;
   onStartOver: () => void;
-  /** Fires after a successful item request (e.g. cart activity touch). */
+  /** Fires when the shopper requests an item. */
   onActivity?: () => void;
   /** Label for the return/reset button (default: Start Over). */
   startOverLabel?: string;
@@ -92,6 +88,8 @@ function useItemRequests(
       tagline: string;
     }) => {
       const { variationId, size, requestKind, title, imagePath, tagline } = params;
+      onActivity?.();
+      setAnnounce('');
       setStatuses((prev) => ({ ...prev, [variationId]: 'saving' }));
       const outcome = await persistItemRequest({
         sessionToken,
@@ -100,17 +98,12 @@ function useItemRequests(
         size,
         requestKind,
         fittingRoom,
-      });
+      }).catch(() => ({ status: 'error' as const }));
 
-      if (outcome.status === 'saved' || outcome.status === 'skipped') {
+      if (outcome.status === 'saved') {
         setStatuses((prev) => ({ ...prev, [variationId]: 'done' }));
         setCompletedRequest({ title, size, requestKind, imagePath, tagline });
-        setAnnounce(
-          outcome.status === 'skipped'
-            ? `Request recorded locally for ${title} in size ${size}.`
-            : `Request confirmed: ${title} in size ${size}.`,
-        );
-        onActivity?.();
+        setAnnounce(`Request confirmed: ${title} in size ${size}.`);
         return;
       }
 
@@ -164,6 +157,8 @@ export function RecommenderScreen({
     onActivity,
   );
   const isConfirmed = completedRequest !== null;
+  const requesting = Object.values(statuses).includes('saving');
+  const canLeave = !requesting && !saving && saveOutcome?.status === 'saved';
 
   useEffect(() => {
     document.title = isConfirmed ? 'Request confirmed — Survey' : 'Recommendation — Survey';
@@ -181,7 +176,7 @@ export function RecommenderScreen({
   }, [isConfirmed, stepHeadingRef]);
 
   const subtitle = isConfirmed
-    ? `Staff will bring it to fitting room ${fittingRoom}. You are all set — no need to rate again.`
+    ? `Your request was sent to staff for fitting room ${fittingRoom}.`
     : state.status === 'loading'
       ? `Checking what else is in stock after your notes on ${originalItem.title}…`
       : state.status === 'ready'
@@ -256,9 +251,7 @@ export function RecommenderScreen({
         <SaveStatus
           outcome={saveOutcome}
           saving={saving}
-          onRetry={
-            saveOutcome?.status === 'error' ? onRetrySave : undefined
-          }
+          onRetry={onRetrySave}
           retryDisabled={retryDisabled}
         />
 
@@ -270,7 +263,7 @@ export function RecommenderScreen({
             borderColor={borderColor}
           />
         ) : (
-          <>
+          <fieldset disabled={requesting} style={{ display: 'contents' }}>
             {sizeOptions.status === 'ready' && (
               <SizeRequestPanel
                 options={sizeOptions.options}
@@ -292,7 +285,7 @@ export function RecommenderScreen({
 
             {sizeOptions.status === 'error' && (
               <p className="recommender-note">
-                Size options are unavailable right now ({sizeOptions.message}).
+                Size options are unavailable right now. Please ask an attendant.
               </p>
             )}
 
@@ -336,20 +329,23 @@ export function RecommenderScreen({
                 ))}
               </ul>
             )}
-          </>
+          </fieldset>
         )}
 
         <button
           type="button"
           className="choice-btn"
           style={{ marginTop: 20, width: '100%', fontSize: 18, borderColor }}
+          disabled={!canLeave}
           onClick={onStartOver}
         >
           {startOverLabel}
         </button>
-        <Link to="/" className="survey-back-link">
-          ← Back to start
-        </Link>
+        {canLeave && (
+          <Link to="/" className="survey-back-link">
+            ← Back to start
+          </Link>
+        )}
       </main>
       <footer className="privacy-footer">
         Anonymous session — no personal data collected

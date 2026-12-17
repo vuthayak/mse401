@@ -6,17 +6,17 @@ import {
   leafItemIds,
   type CatalogNode,
 } from './catalogTaxonomy';
-import {
-  INSIGHT_ATTRIBUTES,
-  type SurveyCInsightRow,
-} from './fetchSurveyCInsights';
+import type { SurveyCInsightRow } from './fetchSurveyCInsights';
 import {
   DEFAULT_PERIOD,
+  HEALTH_NOTE,
+  VALUE_NOTE,
   PERIOD_HINTS,
   PERIOD_OPTIONS,
+  attributeHealthOrder,
   driverLabel,
-  formatCurrency,
-  primaryRejectionReason,
+  rankedRejections,
+  rejectionDetail,
   revenueFor,
   rowsInPeriod,
   skuPerformanceSplit,
@@ -78,7 +78,7 @@ function driverDetail(
   kind: 'top' | 'worst',
 ): string {
   if (!driver) return '';
-  return `${driver.share}% of ${kind === 'top' ? 'buyers' : 'walk-aways'}`;
+  return `${driver.share}% of ${kind === 'top' ? '“Yes”' : '“No”'}`;
 }
 
 function skuTableRows(
@@ -96,7 +96,7 @@ function skuTableRows(
       `${perf.conversionRate}%`,
       driverLabel(driver),
       driverDetail(driver, kind),
-      formatCurrency(revenue),
+      revenue,
       suggestedAction(driver, kind, perf.tryOns),
     ];
   });
@@ -129,12 +129,13 @@ export function buildHomeExportSheets(
   const topSplit = skuPerformanceSplit(
     rowsInPeriod(rows, periods.topPeriod, now),
   );
-  const worstSplit = skuPerformanceSplit(
-    rowsInPeriod(rows, periods.worstPeriod, now),
-  );
+  const worstSplit = periods.worstPeriod === periods.topPeriod
+    ? topSplit
+    : skuPerformanceSplit(rowsInPeriod(rows, periods.worstPeriod, now));
+  const allTime = rowsInPeriod(rows, 'all', now);
   const categories = CATALOG_TAXONOMY.map((node) => ({
     node,
-    stats: summarizeItemSubset(rows, leafItemIds(node)),
+    stats: summarizeItemSubset(allTime, leafItemIds(node)),
   }));
 
   const executive: ExportSheet = {
@@ -150,21 +151,24 @@ export function buildHomeExportSheets(
           PERIOD_HINTS[periods.execPeriod],
         ],
         [
-          'Conversion rate',
-          `${metrics.conversionRate}%`,
+          'Purchase intent',
+          metrics.tryOns ? `${metrics.conversionRate}%` : '',
           `${metrics.conversions} of ${metrics.tryOns} intended to buy`,
         ],
         [
-          'Lost revenue',
-          formatCurrency(metrics.unrealizedRevenue),
-          `${formatCurrency(metrics.realizedRevenue)} realized`,
+          'Est. “No” value (CAD)',
+          metrics.unrealizedRevenue,
+          VALUE_NOTE,
         ],
         [
-          'Primary rejection reason',
+          'Est. “Yes” value (CAD)',
+          metrics.realizedRevenue,
+          '',
+        ],
+        [
+          'Top issue among “No”',
           driverLabel(metrics.primaryRejection),
-          metrics.primaryRejection
-            ? `${metrics.primaryRejection.share}% of walk-aways rated it ≤2`
-            : 'No walk-aways recorded',
+          rejectionDetail(metrics.primaryRejection),
         ],
       ],
     ),
@@ -178,12 +182,12 @@ export function buildHomeExportSheets(
         periodMeta(periods.chartPeriod),
         `Granularity: ${granularityLabel(series.granularity)}`,
       ],
-      ['Period', 'Try-ons', 'Conversions', 'Conversion %'],
+      ['Bucket start (UTC)', 'Try-ons', 'Intended to buy', 'Purchase intent %'],
       series.buckets.map((b) => [
-        b.label,
+        b.key,
         b.tryOns,
         b.conversions,
-        `${b.conversionRate}%`,
+        b.tryOns ? `${b.conversionRate}%` : '',
       ]),
     ),
   };
@@ -193,7 +197,7 @@ export function buildHomeExportSheets(
     rows: sheetWithHeader(
       'Browse by category',
       [periodMeta('all')],
-      ['Category', 'Try-ons', 'Conversion %'],
+      ['Category', 'Try-ons', 'Purchase intent %'],
       categories.map(({ node, stats }) => [
         node.label,
         stats.responses,
@@ -208,16 +212,16 @@ export function buildHomeExportSheets(
       'Top performers',
       [
         periodMeta(periods.topPeriod),
-        `Store avg conversion: ${topSplit.storeConversionRate}%`,
+        `Store avg purchase intent: ${topSplit.storeConversionRate}%`,
       ],
       [
         'SKU',
         'Category',
         'Try-ons',
-        'Conversion',
-        'Top driver',
+        'Purchase intent %',
+        'Top strength',
         'Driver detail',
-        'Realized revenue',
+        'Est. “Yes” value (CAD)',
         'Suggested action',
       ],
       skuTableRows('top', topSplit.top),
@@ -230,16 +234,16 @@ export function buildHomeExportSheets(
       'Worst performers',
       [
         periodMeta(periods.worstPeriod),
-        `Store avg conversion: ${worstSplit.storeConversionRate}%`,
+        `Store avg purchase intent: ${worstSplit.storeConversionRate}%`,
       ],
       [
         'SKU',
         'Category',
         'Try-ons',
-        'Conversion',
-        'Primary rejection',
+        'Purchase intent %',
+        'Top issue',
         'Driver detail',
-        'Unrealized revenue',
+        'Est. “No” value (CAD)',
         'Suggested action',
       ],
       skuTableRows('worst', worstSplit.worst),
@@ -265,11 +269,11 @@ export function buildCategoryExportSheets(
   if (path.length === 0) return [];
   const node = path[path.length - 1];
   const scoped = rowsForNode(rows, node);
-  const stats = summarizeItemSubset(rows, leafItemIds(node));
+  const stats = summarizeItemSubset(scoped, leafItemIds(node));
   const revenue = revenueFor(scoped);
-  const rejection = primaryRejectionReason(
-    scoped.filter((row) => row.intent === 'NO'),
-  );
+  const rejections = rankedRejections(scoped);
+  const rejection = rejections[0] ?? null;
+  const hasDeclines = stats.responses > stats.purchaseCount;
   const pathLabel = path.map((n) => n.label).join(' / ');
   const sheets: ExportSheet[] = [];
 
@@ -292,21 +296,24 @@ export function buildCategoryExportSheets(
             : 'single variation',
         ],
         [
-          'Conversion rate',
-          `${stats.purchaseRate}%`,
+          'Purchase intent',
+          stats.responses ? `${stats.purchaseRate}%` : '',
           `${stats.purchaseCount} intended to buy`,
         ],
         [
-          'Lost revenue',
-          formatCurrency(revenue.unrealized),
-          `${formatCurrency(revenue.realized)} realized`,
+          'Est. “No” value (CAD)',
+          revenue.unrealized,
+          VALUE_NOTE,
         ],
         [
-          'Primary rejection reason',
+          'Est. “Yes” value (CAD)',
+          revenue.realized,
+          '',
+        ],
+        [
+          'Top issue among “No”',
           driverLabel(rejection),
-          rejection
-            ? `${rejection.share}% of walk-aways rated it ≤2`
-            : 'No walk-aways recorded',
+          rejectionDetail(rejection),
         ],
       ],
     ),
@@ -320,13 +327,14 @@ export function buildCategoryExportSheets(
         [
           `Category path: ${pathLabel}`,
           periodMeta('all'),
-          `Mean score (1–5) and share of unhappy ratings (≤2) within ${node.label}`,
+          HEALTH_NOTE,
         ],
-        ['Attribute', 'Mean score', 'Unhappy %'],
-        INSIGHT_ATTRIBUTES.map((key) => [
+        ['Attribute', 'Mean score', 'Issues overall %', 'Issues among “No” %'],
+        attributeHealthOrder(rejections).map((key, index) => [
           ATTRIBUTE_DISPLAY[key],
           Number(stats.attributes[key].mean.toFixed(1)),
           `${stats.attributes[key].unhappyRate}%`,
+          hasDeclines ? `${rejections[index]?.share ?? 0}%` : '',
         ]),
       ),
     });
@@ -349,22 +357,22 @@ export function buildCategoryExportSheets(
           [`Category path: ${pathLabel}`, periodMeta('all')],
           [
             'Variation',
-            'Price',
+            'Price (CAD)',
             'Try-ons',
-            'Conversion %',
+            'Purchase intent %',
             'Fabric avg',
-            'Fit avg',
+            'Fit health avg',
             'Colour avg',
             'Price avg',
           ],
           node.children.map((child) => {
             const childStats = summarizeItemSubset(
-              rows,
+              scoped,
               leafItemIds(child),
             );
             return [
               child.label,
-              child.priceCad != null ? formatCurrency(child.priceCad) : '',
+              childStats.unitPrice ?? '',
               childStats.responses,
               childStats.responses > 0
                 ? `${childStats.purchaseRate}%`
@@ -396,12 +404,12 @@ export function buildCategoryExportSheets(
             'Level',
             'Children',
             'Try-ons',
-            'Conversion %',
+            'Purchase intent %',
             'Avg score',
           ],
           node.children.map((child) => {
             const childStats = summarizeItemSubset(
-              rows,
+              scoped,
               leafItemIds(child),
             );
             return [
@@ -448,7 +456,8 @@ export function downloadInsightsWorkbook(
   filename: string,
 ): void {
   const body = sheets.map(sheetToCsv).join('\r\n\r\n');
-  const blob = new Blob([body], { type: 'text/csv;charset=utf-8' });
+  // Include a UTF-8 BOM so spreadsheet apps preserve punctuation and accents.
+  const blob = new Blob(['\uFEFF', body], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

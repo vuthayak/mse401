@@ -5,8 +5,5 @@ dist
 .env
 .env.local
 
-# Python (backend/)
-.venv
-__pycache__/
-*.py[cod]
-.pytest_cache/
+*.tsbuildinfo
+supabase/*.generated.sql

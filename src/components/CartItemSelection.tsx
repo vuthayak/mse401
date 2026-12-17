@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { CartItem, CartItemStatus } from '../lib/carts';
-import { catalogImageUrl } from '../lib/recommendItem';
+import { catalogImageUrl } from '../lib/catalogImage';
 
 interface CartItemSelectionProps {
   variant: 'clinical' | 'warm';

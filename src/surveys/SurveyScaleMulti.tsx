@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CartItemSelection } from '../components/CartItemSelection';
 import { CartWaiting } from '../components/CartWaiting';
@@ -9,14 +9,14 @@ import {
   type RecommenderState,
   type SizeOptionsState,
 } from '../components/RecommenderScreen';
-import { SaveStatus } from '../components/SaveStatus';
+import { SaveStatus, type SaveOutcome } from '../components/SaveStatus';
 import { ScaleAxisPanel } from '../components/ScaleAxisPanel';
 import type { CartItem } from '../lib/carts';
 import { fetchSizeOptions } from '../lib/fetchSizeOptions';
 import { getFittingRoom } from '../lib/fittingRoom';
-import { persistSurveyCResponse, type PersistOutcome } from '../lib/persistSurvey';
+import { persistSurveyCResponse } from '../lib/persistSurvey';
 import { fetchRecommendations } from '../lib/recommendItem';
-import { getSessionToken, resetSession } from '../lib/session';
+import { resetSession } from '../lib/session';
 import { useFittingRoomCart } from '../lib/useFittingRoomCart';
 import { isOnline } from '../lib/withRetry';
 import {
@@ -45,6 +45,7 @@ type SurveyStep =
 const TOTAL_PROGRESS_STEPS = 3;
 
 interface SurveyScaleMultiProps {
+  onNewVisit: () => void;
   pageBackground: string;
   cardBackground: string;
   cardBorder: string;
@@ -94,6 +95,7 @@ function formatMissingHelp(missingLabels: string[]): string {
 }
 
 export function SurveyScaleMulti({
+  onNewVisit,
   pageBackground,
   cardBackground,
   cardBorder,
@@ -115,15 +117,20 @@ export function SurveyScaleMulti({
   } = useFittingRoomCart(fittingRoom);
 
   const [step, setStep] = useState<SurveyStep>('waiting');
-  const [selectedItem, setSelectedItem] = useState<TryOnItem | null>(null);
-  const [selectedCartItemId, setSelectedCartItemId] = useState<string | null>(
-    null,
-  );
+  const [selection, setSelection] = useState<{
+    cartId: string;
+    itemId: string;
+    product: TryOnItem;
+  } | null>(null);
+  const selectedItem = selection?.product;
   const [ratings, setRatings] = useState<PartialScaleRatings>({});
   const [response, setResponse] = useState<SurveyCResponse | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const [saveOutcome, setSaveOutcome] = useState<PersistOutcome | null>(null);
+  const [cartAction, setCartAction] = useState<
+    'skipping' | 'finishing' | 'skip-error' | 'finish-error' | null
+  >(null);
+  const cartBusy = cartAction === 'skipping' || cartAction === 'finishing';
+  const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null);
+  const saving = response !== null && saveOutcome === null;
   const [online, setOnline] = useState(isOnline);
   const [statusMessage, setStatusMessage] = useState('');
   const [recommender, setRecommender] = useState<RecommenderState | null>(null);
@@ -132,11 +139,9 @@ export function SurveyScaleMulti({
   });
   const stepHeadingRef = useRef<HTMLElement | null>(null);
   const prevRatingsComplete = useRef(false);
-  /** Suppress cart→waiting sync while finishing the visit. */
-  const finishingVisitRef = useRef(false);
-  // Abandoned when the shopper starts over mid-request.
-  const recommenderRequest = useRef<AbortController | null>(null);
-  const sizeOptionsRequest = useRef<AbortController | null>(null);
+  const activeCartId = useRef<string | null>(null);
+  // One lifetime for this item's save, retries, alternatives and size lookup.
+  const itemRequest = useRef<AbortController | null>(null);
 
   const ratingsComplete = isScaleRatingsComplete(ratings);
   const missingLabels = SURVEY_A_AXES.filter(
@@ -145,51 +150,61 @@ export function SurveyScaleMulti({
   const continueHelpId = 'continue-ratings-help';
   const progressNow = progressValue(step);
   const showingRecommender = recommender !== null;
-  const cartActive = cartStatus === 'ready' && cart !== null;
+  const cartActive =
+    cart?.fittingRoom === fittingRoom &&
+    cart.items.length > 0 &&
+    cartStatus !== 'empty' &&
+    cartStatus !== 'unavailable';
   const pendingItems =
     cart?.items.filter((item) => item.status === 'pending') ?? [];
 
   const clearItemFlow = () => {
-    recommenderRequest.current?.abort();
-    recommenderRequest.current = null;
-    sizeOptionsRequest.current?.abort();
-    sizeOptionsRequest.current = null;
-    setSelectedItem(null);
-    setSelectedCartItemId(null);
+    itemRequest.current?.abort();
+    itemRequest.current = null;
+    setSelection(null);
     setRatings({});
     setResponse(null);
     setSaveOutcome(null);
     setRecommender(null);
     setSizeOptions({ status: 'loading' });
-    setSaving(false);
   };
 
-  // Sync survey step with cart presence.
-  useEffect(() => {
-    if (step === 'visit-complete' || finishingVisitRef.current) return;
-
-    if (cartStatus === 'ready' && cart && cart.items.length > 0) {
-      if (step === 'waiting') {
-        setStep('items');
-      }
+  // A background refresh can fail while the same cart is still present.
+  // Clear answers only on actual removal or replacement, before painting.
+  useLayoutEffect(() => {
+    if (cartActive && activeCartId.current && activeCartId.current !== cart.id) {
+      // An acknowledgement from the last shopper does not transfer.
+      clearItemFlow();
+      activeCartId.current = null;
+      onNewVisit();
       return;
     }
+    if (step === 'visit-complete') return;
 
-    // Cart cleared or not yet assigned — return to waiting.
-    if (
-      cartStatus === 'empty' ||
-      cartStatus === 'loading' ||
-      cartStatus === 'error' ||
-      cartStatus === 'unavailable'
-    ) {
+    if (!cartActive) {
       if (step !== 'waiting') {
         clearItemFlow();
         setStep('waiting');
       }
+      return;
     }
-    // clearItemFlow is stable enough for this sync; omit from deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartStatus, cart, step]);
+    if (activeCartId.current !== cart.id) {
+      activeCartId.current = cart.id;
+      setCartAction(null);
+    }
+    if (
+      selection &&
+      (selection.cartId !== cart.id ||
+        !cart.items.some(
+          (item) => item.id === selection.itemId && item.variationId === selection.product.id,
+        ))
+    ) {
+      clearItemFlow();
+      setStep('items');
+    } else if (step === 'waiting') {
+      setStep('items');
+    }
+  }, [cartActive, cart, selection, step, onNewVisit]);
 
   useEffect(() => {
     document.title = stepTitle(step, showingRecommender);
@@ -219,28 +234,30 @@ export function SurveyScaleMulti({
     };
   }, []);
 
-  useEffect(
-    () => () => {
-      recommenderRequest.current?.abort();
-      sizeOptionsRequest.current?.abort();
-    },
-    [],
-  );
+  useLayoutEffect(() => () => {
+    itemRequest.current?.abort();
+    activeCartId.current = null;
+  }, []);
 
   const handleItemSelect = (item: CartItem) => {
+    if (!cartActive || cartBusy) return;
     touchActivity();
-    setSelectedCartItemId(item.id);
-    setSelectedItem(cartItemToTryOnItem(item));
-    setRatings({});
-    setResponse(null);
-    setSaveOutcome(null);
-    setRecommender(null);
+    setCartAction(null);
+    setSelection({
+      cartId: cart.id,
+      itemId: item.id,
+      product: cartItemToTryOnItem(item),
+    });
     setStep('ratings');
   };
 
-  const handleSkip = (item: CartItem) => {
+  const handleSkip = async (item: CartItem) => {
+    if (!cartActive || cartBusy) return;
     touchActivity();
-    void markItemStatus(item.id, 'skipped');
+    setCartAction('skipping');
+    const ok = await markItemStatus(item.id, 'skipped').catch(() => false);
+    if (activeCartId.current !== cart.id) return;
+    setCartAction(ok ? null : 'skip-error');
   };
 
   const handleRating = (key: AttributeKey, value: ScaleRating) => {
@@ -248,33 +265,50 @@ export function SurveyScaleMulti({
     setRatings((prev) => ({ ...prev, [key]: value }));
   };
 
-  const returnToItems = async (markRated: boolean) => {
-    recommenderRequest.current?.abort();
-    recommenderRequest.current = null;
-    sizeOptionsRequest.current?.abort();
-    sizeOptionsRequest.current = null;
-
-    if (markRated && selectedCartItemId) {
-      await markItemStatus(selectedCartItemId, 'rated');
-    }
-
-    setSelectedItem(null);
-    setSelectedCartItemId(null);
-    setRatings({});
-    setResponse(null);
-    setSaveOutcome(null);
-    setRecommender(null);
-    setSizeOptions({ status: 'loading' });
-    setSaving(false);
+  const returnToItems = () => {
+    clearItemFlow();
     setStep(cartActive ? 'items' : 'waiting');
   };
 
-  const handleIntent = async (decision: IntentDecision) => {
-    if (!selectedItem || !isScaleRatingsComplete(ratings)) return;
+  const saveResponse = async (record: SurveyCResponse, signal: AbortSignal) => {
+    if (!selection || signal.aborted) return;
+    touchActivity();
+    setSaveOutcome(null);
+
+    // If only the cart update failed, the response is already committed.
+    const outcome = saveOutcome?.status === 'cart-error'
+      ? { status: 'saved' as const, recordId: record.id }
+      : await persistSurveyCResponse(record, signal).catch(() => ({
+          status: 'error' as const,
+          message: 'Could not save response',
+        }));
+
+    if (signal.aborted) return;
+    if (outcome.status !== 'saved') {
+      setSaveOutcome(outcome);
+      return;
+    }
+
+    const marked = await markItemStatus(selection.itemId, 'rated').catch(() => false);
+    if (signal.aborted) return;
+    if (!marked) {
+      setSaveOutcome({ status: 'cart-error' });
+      return;
+    }
+
+    if (record.intent === 'YES') {
+      returnToItems();
+    } else {
+      setSaveOutcome(outcome);
+    }
+  };
+
+  const handleIntent = (decision: IntentDecision) => {
+    if (!cartActive || !selectedItem || !isScaleRatingsComplete(ratings) || itemRequest.current) return;
 
     const record: SurveyCResponse = {
       id: crypto.randomUUID(),
-      session_token: getSessionToken(),
+      session_token: cart.sessionToken,
       selected_item: selectedItem.id,
       fabric: ratings.fabric,
       fit: ratings.fit,
@@ -282,45 +316,26 @@ export function SurveyScaleMulti({
       price: ratings.price,
       intent: decision,
     };
-
-    touchActivity();
-    setSaving(true);
-    setSaveOutcome(null);
+    const controller = new AbortController();
+    itemRequest.current = controller;
     setResponse(record);
-    const outcome = await persistSurveyCResponse(record);
-    setSaveOutcome(outcome);
-    setSaving(false);
 
     if (decision === 'NO') {
       setRecommender({ status: 'loading' });
-      setSizeOptions({ status: 'loading' });
       setStep('result');
-      void loadRecommendations(record);
-      void loadSizeOptions(record);
-      return;
+      void loadRecommendations(record, controller.signal);
+      void loadSizeOptions(record, controller.signal);
     }
-
-    // YES — mark rated and return to cart item list.
-    setStatusMessage('Saved. Back to your items.');
-    await returnToItems(true);
+    void saveResponse(record, controller.signal);
   };
 
-  const handleRetrySave = async () => {
-    if (!response || saving) return;
-    setSaving(true);
-    setSaveOutcome(null);
-    const outcome = await persistSurveyCResponse(response);
-    setSaveOutcome(outcome);
-    setSaving(false);
+  const handleRetrySave = () => {
+    if (!response || saving || !itemRequest.current) return;
+    void saveResponse(response, itemRequest.current.signal);
   };
 
-  const loadRecommendations = async (record: SurveyCResponse) => {
-    recommenderRequest.current?.abort();
-    const controller = new AbortController();
-    recommenderRequest.current = controller;
-
+  const loadRecommendations = async (record: SurveyCResponse, signal: AbortSignal) => {
     const outcome = await fetchRecommendations({
-      sessionToken: record.session_token,
       selectedItemId: record.selected_item,
       ratings: {
         fabric: record.fabric,
@@ -328,10 +343,13 @@ export function SurveyScaleMulti({
         colour: record.colour,
         price: record.price,
       },
-      signal: controller.signal,
-    });
+      signal,
+    }).catch(() => ({
+      status: 'error' as const,
+      message: 'Could not load alternatives. Please ask an attendant.',
+    }));
 
-    if (controller.signal.aborted) return;
+    if (signal.aborted) return;
 
     if (outcome.status === 'ok' && outcome.result.items.length > 0) {
       setRecommender({ status: 'ready', result: outcome.result });
@@ -354,34 +372,27 @@ export function SurveyScaleMulti({
     });
   };
 
-  const loadSizeOptions = async (record: SurveyCResponse) => {
-    sizeOptionsRequest.current?.abort();
-    const controller = new AbortController();
-    sizeOptionsRequest.current = controller;
-
+  const loadSizeOptions = async (record: SurveyCResponse, signal: AbortSignal) => {
     const outcome = await fetchSizeOptions({
       variationId: record.selected_item,
-      signal: controller.signal,
-    });
+      signal,
+    }).catch(() => ({
+      status: 'error' as const,
+      message: 'Please ask an attendant',
+    }));
 
-    if (controller.signal.aborted) return;
+    if (signal.aborted) return;
     setSizeOptions(sizeOptionsFromOutcome(outcome));
   };
 
-  const handleReturnFromRecommender = () => {
-    void returnToItems(true);
-  };
-
   const handleFinishVisit = async () => {
-    if (finishing) return;
+    if (!cartActive || cartBusy) return;
     touchActivity();
-    finishingVisitRef.current = true;
-    setFinishing(true);
-    const ok = await finish();
-    setFinishing(false);
+    setCartAction('finishing');
+    const ok = await finish().catch(() => false);
+    if (activeCartId.current !== cart.id) return;
     if (!ok) {
-      finishingVisitRef.current = false;
-      setStatusMessage('Could not finish visit. Try again.');
+      setCartAction('finish-error');
       return;
     }
     clearItemFlow();
@@ -402,12 +413,12 @@ export function SurveyScaleMulti({
         saving={saving}
         onRetrySave={handleRetrySave}
         retryDisabled={!online}
-        onStartOver={handleReturnFromRecommender}
+        onStartOver={returnToItems}
         onActivity={touchActivity}
         startOverLabel={
           pendingItems.length > 1 ||
           (pendingItems.length === 1 &&
-            pendingItems[0]?.id !== selectedCartItemId)
+            pendingItems[0]?.id !== selection?.itemId)
             ? 'Back to your items'
             : 'Done with this item'
         }
@@ -435,9 +446,9 @@ export function SurveyScaleMulti({
             Fitting room {fittingRoom} is clear. An attendant can assign new
             items anytime.
           </p>
-          <Link to="/" className="choice-btn" style={{ display: 'block', textAlign: 'center', fontSize: 18, textDecoration: 'none' }}>
+          <button type="button" onClick={onNewVisit} className="choice-btn" style={{ fontSize: 18 }}>
             Back to start
-          </Link>
+          </button>
         </main>
       </Shell>
     );
@@ -472,17 +483,26 @@ export function SurveyScaleMulti({
     return (
       <Shell background={pageBackground} statusMessage={statusMessage}>
         <main id="main-content" className="survey-main survey-main--fill" tabIndex={-1}>
-          <CartItemSelection
-            variant={itemSelectionVariant}
-            items={cart.items}
-            onSelect={handleItemSelect}
-            onSkip={handleSkip}
-            onDone={() => void handleFinishVisit()}
-            finishing={finishing}
-            headingRef={(el) => {
-              stepHeadingRef.current = el;
-            }}
-          />
+          {cartAction === 'skip-error' && (
+            <p role="alert">Could not skip this item. Try again.</p>
+          )}
+          {cartAction === 'finish-error' && (
+            <p role="alert">Could not finish your visit. Try again.</p>
+          )}
+          {cartAction === 'skipping' && <p role="status">Skipping item…</p>}
+          <fieldset disabled={cartBusy} style={{ display: 'contents' }}>
+            <CartItemSelection
+              variant={itemSelectionVariant}
+              items={cart.items}
+              onSelect={handleItemSelect}
+              onSkip={handleSkip}
+              onDone={handleFinishVisit}
+              finishing={cartAction === 'finishing'}
+              headingRef={(el) => {
+                stepHeadingRef.current = el;
+              }}
+            />
+          </fieldset>
         </main>
       </Shell>
     );
@@ -571,17 +591,12 @@ export function SurveyScaleMulti({
             <p id="intent-stem" style={{ margin: '0 0 20px', fontSize: 20, fontWeight: 500, lineHeight: 1.4 }}>
               {INTENT_STEM}
             </p>
-            {saving && <SaveStatus outcome={null} saving />}
-            {!saving && saveOutcome && (
-              <SaveStatus
-                outcome={saveOutcome}
-                saving={false}
-                onRetry={
-                  saveOutcome.status === 'error' ? handleRetrySave : undefined
-                }
-                retryDisabled={!online}
-              />
-            )}
+            <SaveStatus
+              outcome={saveOutcome}
+              saving={saving}
+              onRetry={handleRetrySave}
+              retryDisabled={!online}
+            />
             <div
               className="intent-choices"
               role="group"
@@ -591,24 +606,25 @@ export function SurveyScaleMulti({
                 type="button"
                 className="choice-btn"
                 style={{ width: '100%', fontSize: 18 }}
-                disabled={saving}
+                disabled={response !== null}
                 onClick={() => void handleIntent('YES')}
               >
-                {saving ? 'Saving…' : INTENT_LABEL_PURCHASE}
+                {INTENT_LABEL_PURCHASE}
               </button>
               <button
                 type="button"
                 className="choice-btn"
                 style={{ width: '100%', fontSize: 18 }}
-                disabled={saving}
+                disabled={response !== null}
                 onClick={() => void handleIntent('NO')}
               >
-                {saving ? 'Saving…' : INTENT_LABEL_LEAVE}
+                {INTENT_LABEL_LEAVE}
               </button>
             </div>
             <button
               type="button"
               className="text-btn"
+              disabled={response !== null}
               onClick={() => setStep('ratings')}
             >
               Back to ratings
@@ -619,14 +635,17 @@ export function SurveyScaleMulti({
         <button
           type="button"
           className="text-btn"
-          onClick={() => void returnToItems(false)}
+          disabled={response !== null}
+          onClick={returnToItems}
         >
           Back to your items
         </button>
 
-        <Link to="/" className="survey-back-link">
-          ← Back to start
-        </Link>
+        {!response && (
+          <Link to="/" className="survey-back-link">
+            ← Back to start
+          </Link>
+        )}
       </main>
     </Shell>
   );

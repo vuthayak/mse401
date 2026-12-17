@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build && cp dist/index.html dist/404.html",
     "preview": "vite preview",
+    "db:setup": "node scripts/database.mjs setup > supabase/setup.generated.sql",
+    "db:upgrade": "node scripts/database.mjs upgrade > supabase/upgrade.generated.sql",
+    "test:db": "bash scripts/test-database.sh",
     "test": "vitest run",
     "test:watch": "vitest"
   },

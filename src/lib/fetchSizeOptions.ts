@@ -1,4 +1,4 @@
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, withRetry } from './withRetry';
 
 export interface SizeOption {
@@ -47,40 +47,16 @@ function toSizeOption(raw: ApiSizeOption): SizeOption {
   };
 }
 
-export interface FetchSizeOptionsParams {
-  /** Preferred: catalog variation_id (Survey C cart flow). */
-  variationId?: string;
-  /** Legacy Survey A/B static item id. */
-  surveyItemId?: string;
-  storeId?: string;
-  signal?: AbortSignal;
-}
-
-/**
- * Loads other sizes of the tried-on colourway for the size-request panel.
- * Hits Supabase directly (anon-callable RPC), so it stays fast even when the
- * Render recommender host is cold.
- *
- * Prefer `variationId` → `get_size_options_for_variation`. Fall back to
- * `surveyItemId` → `get_size_options` for Survey A/B.
- */
+/** Independent of alternative matching so one failure does not disable size swaps. */
 export async function fetchSizeOptions({
   variationId,
-  surveyItemId,
   storeId = 'kw-flagship',
   signal,
-}: FetchSizeOptionsParams): Promise<SizeOptionsOutcome> {
-  if (!variationId && !surveyItemId) {
-    return {
-      status: 'error',
-      message: 'variationId or surveyItemId is required.',
-    };
-  }
-
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
+}: {
+  variationId: string;
+  storeId?: string;
+  signal?: AbortSignal;
+}): Promise<SizeOptionsOutcome> {
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'unavailable', reason: 'not_configured' };
@@ -90,25 +66,20 @@ export async function fetchSizeOptions({
     return { status: 'error', message: 'Request cancelled.' };
   }
 
-  const useVariation = Boolean(variationId);
-  const rpcName = useVariation
-    ? 'get_size_options_for_variation'
-    : 'get_size_options';
-  const rpcArgs = useVariation
-    ? { p_variation_id: variationId, p_store_id: storeId }
-    : { p_survey_item_id: surveyItemId, p_store_id: storeId };
-
   try {
     const data = await withRetry(
       async (attemptSignal) => {
         const { data: rows, error } = await supabase
-          .rpc(rpcName, rpcArgs)
+          .rpc('get_size_options_for_variation', {
+            p_variation_id: variationId,
+            p_store_id: storeId,
+          })
           .abortSignal(attemptSignal);
 
         if (error) throw error;
         return rows;
       },
-      { signal },
+      { signal, timeoutMs: 2_000, maxAttempts: 2 },
     );
 
     const rows = (data ?? []) as ApiSizeOption[];
@@ -118,7 +89,7 @@ export async function fetchSizeOptions({
       return { status: 'error', message: 'Request cancelled.' };
     }
     if (import.meta.env.DEV) {
-      console.error(`${rpcName}_error`, error);
+      console.error('get_size_options_for_variation_error', error);
     }
     return {
       status: 'error',

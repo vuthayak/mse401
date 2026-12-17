@@ -1,5 +1,7 @@
 # Technical Specification Document: Alternative Item Recommender System
 
+> Original capstone proposal. The [implemented recommender](README.md#recommendations) uses inventory and ratings directly in Postgres.
+
 **System Name:** Digital Fitting Room Companion – Alternative Item Recommender
 
 **Core Purpose:** Real-time feedback processing and alternative item candidate retrieval

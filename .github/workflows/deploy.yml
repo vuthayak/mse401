@@ -36,15 +36,19 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Test SQL in an isolated PostgreSQL database
+        run: npm run test:db
+
       - name: Build
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          # Public base URL of the FastAPI recommender (Render). Only the URL is
-          # exposed to the browser; the Gemini and service-role keys stay on the
-          # API host.
-          VITE_RECOMMENDER_API_URL: ${{ secrets.VITE_RECOMMENDER_API_URL }}
-        run: npm run build
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Configure both public Supabase values before deploying."
+            exit 1
+          fi
+          npm run build
 
       - name: Verify production build
         run: |

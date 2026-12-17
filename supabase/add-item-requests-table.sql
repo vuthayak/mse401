@@ -1,6 +1,6 @@
 -- Fitting-room item requests — size swaps and recommended alternatives.
--- Run in Supabase → SQL Editor after recommender-schema.sql (stores + sku_variations
--- must exist for the foreign keys). Safe to re-run.
+-- Included in the database bundles after the catalog. The policies are
+-- defined in add-attendant-queue.sql once the cart tables are available.
 
 create table if not exists public.item_requests (
   id uuid primary key default gen_random_uuid(),
@@ -34,15 +34,3 @@ alter table public.item_requests enable row level security;
 
 grant usage on schema public to anon;
 grant insert on table public.item_requests to anon;
-
-drop policy if exists "anon_insert_item_requests" on public.item_requests;
-create policy "anon_insert_item_requests"
-  on public.item_requests
-  as permissive
-  for insert
-  to anon
-  with check (true);
-
--- Reads stay service-role only for direct table access historically; the
--- attendant queue now exposes a staff-safe view via get_room_requests /
--- set_request_status (see add-attendant-queue.sql).

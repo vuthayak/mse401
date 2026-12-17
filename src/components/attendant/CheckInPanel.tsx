@@ -10,7 +10,7 @@ import {
   FITTING_ROOM_MIN,
 } from '../../lib/fittingRoom';
 import { SPRING, SPRING_BOUNCE, usePrefersReducedMotion } from '../../lib/motion';
-import { catalogImageUrl } from '../../lib/recommendItem';
+import { catalogImageUrl } from '../../lib/catalogImage';
 
 interface StagingItem {
   colourwayKey: string;
@@ -170,6 +170,7 @@ export function CheckInPanel({
         type="button"
         className="attendant-checkin-toggle"
         aria-expanded={open}
+        disabled={disabled && !open}
         onClick={() => setOpen((v) => !v)}
       >
         <span>Check in (dev)</span>

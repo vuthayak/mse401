@@ -14,8 +14,10 @@ import {
 import {
   DEFAULT_PERIOD,
   PERIOD_HINTS,
+  VALUE_NOTE,
   driverLabel,
   formatCurrency,
+  rejectionDetail,
   rowsInPeriod,
   skuPerformanceSplit,
   storeExecutiveMetrics,
@@ -49,8 +51,10 @@ export function InsightsHome() {
     [rows, topPeriod],
   );
   const worstSplit = useMemo(
-    () => skuPerformanceSplit(rowsInPeriod(rows, worstPeriod)),
-    [rows, worstPeriod],
+    () => worstPeriod === topPeriod
+      ? topSplit
+      : skuPerformanceSplit(rowsInPeriod(rows, worstPeriod)),
+    [rows, worstPeriod, topPeriod, topSplit],
   );
   const categories = useMemo(
     () =>
@@ -98,31 +102,26 @@ export function InsightsHome() {
             hint={PERIOD_HINTS[execPeriod]}
           />
           <Kpi
-            label="Conversion rate"
-            value={`${metrics.conversionRate}%`}
+            label="Purchase intent"
+            value={metrics.tryOns ? `${metrics.conversionRate}%` : '—'}
             hint={`${metrics.conversions} of ${metrics.tryOns} intended to buy`}
             tone="positive"
           />
           <Kpi
-            label="Lost revenue"
+            label="Est. “No” value"
             value={formatCurrency(metrics.unrealizedRevenue)}
-            hint={`${formatCurrency(metrics.realizedRevenue)} realized`}
+            hint={`${formatCurrency(metrics.realizedRevenue)} for “Yes”`}
             tone="negative"
           />
           <Kpi
-            label="Primary rejection reason"
+            label="Top issue among “No”"
             value={driverLabel(metrics.primaryRejection)}
-            hint={
-              metrics.primaryRejection
-                ? `${metrics.primaryRejection.share}% of walk-aways rated it ≤2`
-                : 'No walk-aways recorded'
-            }
+            hint={rejectionDetail(metrics.primaryRejection)}
             compact
           />
         </motion.div>
         <p className="insights-footnote">
-          Revenue uses catalog list prices; each try-on counts as one potential
-          unit.
+          {VALUE_NOTE}
         </p>
 
         <motion.div
@@ -156,7 +155,7 @@ export function InsightsHome() {
                 <span className="insights-cat-sub">
                   {stats.responses} try-on{stats.responses === 1 ? '' : 's'}
                   {stats.responses > 0
-                    ? ` · ${stats.purchaseRate}% conversion`
+                    ? ` · ${stats.purchaseRate}% purchase intent`
                     : ''}
                 </span>
                 <span className="insights-cat-cta">Drill down →</span>
@@ -181,8 +180,8 @@ export function InsightsHome() {
             <div>
               <h3 className="insights-panel-title">Top performers</h3>
               <p className="insights-panel-desc">
-                Converting at or above the {topSplit.storeConversionRate}% store
-                average, ranked by realized revenue.
+                Purchase intent at or above the {topSplit.storeConversionRate}% store
+                average, ranked by estimated value of “Yes” responses.
               </p>
             </div>
             <PeriodSelector
@@ -204,8 +203,8 @@ export function InsightsHome() {
             <div>
               <h3 className="insights-panel-title">Worst performers</h3>
               <p className="insights-panel-desc">
-                Converting below the {worstSplit.storeConversionRate}% store
-                average, ranked by unrealized revenue.
+                Purchase intent below the {worstSplit.storeConversionRate}% store
+                average, ranked by estimated value of “No” responses.
               </p>
             </div>
             <PeriodSelector

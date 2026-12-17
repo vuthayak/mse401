@@ -49,6 +49,7 @@ begin
 
   -- Cleared fitting-room carts (and cascaded items) after 24 hours.
   if to_regclass('public.fitting_room_carts') is not null then
+    perform public.expire_idle_fitting_room_carts();
     delete from public.fitting_room_carts
       where cleared_at is not null
         and cleared_at < now() - interval '24 hours';
@@ -57,7 +58,8 @@ end;
 $$;
 
 revoke all on function public.purge_expired_session_tokens() from public;
--- Callable by service role / SQL editor only — not by anon or authenticated.
+revoke all on function public.purge_expired_session_tokens() from anon, authenticated;
+grant execute on function public.purge_expired_session_tokens() to service_role;
 
 -- Schedule hourly if pg_cron is available. Safe to re-run: unschedule first.
 do $$

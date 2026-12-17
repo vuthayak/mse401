@@ -80,12 +80,12 @@ function ComboSvg({
 
   const labelEvery = n <= 8 ? 1 : n <= 16 ? 2 : Math.ceil(n / 8);
 
-  const linePoints =
-    n === 0
-      ? ''
-      : buckets
-          .map((b, i) => `${xCenter(i)},${yConv(b.conversionRate)}`)
-          .join(' ');
+  // No responses means no rate. Break the line across empty intervals.
+  const linePath = buckets.map((bucket, i) => {
+    if (!bucket.tryOns) return '';
+    const command = buckets[i - 1]?.tryOns ? 'L' : 'M';
+    return `${command}${xCenter(i)},${yConv(bucket.conversionRate)}`;
+  }).join(' ');
 
   function nearestIndex(clientX: number): number | null {
     const svg = svgRef.current;
@@ -116,7 +116,7 @@ function ComboSvg({
       className="insights-combo-svg"
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       role="img"
-      aria-label="Try-on volume bars with conversion rate line over time"
+      aria-label="Try-on volume bars with purchase intent line over time"
       onPointerMove={handlePointer}
       onPointerDown={handlePointer}
       onPointerLeave={onLeave}
@@ -171,16 +171,14 @@ function ComboSvg({
       })}
 
       {n > 0 ? (
-        <motion.polyline
+        <path
           className="insights-combo-line"
           fill="none"
-          initial={false}
-          animate={{ points: linePoints }}
-          transition={SPRING}
+          d={linePath}
         />
       ) : null}
 
-      {buckets.map((bucket, i) => (
+      {buckets.map((bucket, i) => bucket.tryOns > 0 && (
         <motion.circle
           key={`pt-${bucket.key}`}
           className={
@@ -247,7 +245,7 @@ function ComboSvg({
         textAnchor="middle"
         transform={`rotate(90 ${WIDTH - 12} ${PAD.top + PLOT_H / 2})`}
       >
-        % Conversion
+        Purchase intent %
       </text>
 
       {buckets.map((bucket, i) =>
@@ -303,8 +301,8 @@ export function TryOnVolumeChart({
         <div>
           <h3 className="insights-panel-title">Try-on volume over time</h3>
           <p className="insights-panel-desc insights-combo-desc">
-            Bars show fitting-room try-ons; the line tracks conversion rate in
-            the same buckets.
+            Bars show survey responses. The line shows the share who intended
+            to buy. Gaps indicate periods without responses.
           </p>
         </div>
         <PeriodSelector
@@ -342,8 +340,8 @@ export function TryOnVolumeChart({
               <strong>{tooltipBucket.tryOns}</strong>
             </div>
             <div className="insights-combo-tooltip-row">
-              <span>Conversion</span>
-              <strong>{tooltipBucket.conversionRate}%</strong>
+              <span>Purchase intent</span>
+              <strong>{tooltipBucket.tryOns ? `${tooltipBucket.conversionRate}%` : '—'}</strong>
             </div>
           </div>
         ) : null}
@@ -354,7 +352,7 @@ export function TryOnVolumeChart({
           Try-ons
         </span>
         <span className="insights-combo-legend-item insights-combo-legend-item--line">
-          Conversion %
+          Purchase intent %
         </span>
       </div>
     </div>

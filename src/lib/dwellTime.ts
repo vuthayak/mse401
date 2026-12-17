@@ -1,4 +1,4 @@
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, withRetry } from './withRetry';
 
 /** Alert Technologies industry benchmark: 5 minutes 45 seconds. */
@@ -114,10 +114,6 @@ export async function fetchDwellStats(
   storeId = 'kw-flagship',
   signal?: AbortSignal,
 ): Promise<DwellStatsOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'unavailable', reason: 'not_configured' };

@@ -1,73 +1,38 @@
-# Privacy Notice
+# Fitting-room demo privacy and access
 
-This fitting-room survey prototype is designed to collect **no personally identifiable information (PII)**. It aims to follow the spirit of Canada's *Personal Information Protection and Electronic Documents Act* (PIPEDA): collect only what is needed, state the purpose, safeguard the data, and limit retention.
+This capstone is a public prototype for synthetic data. It collects product feedback and uses room assignments to let staff deliver requested items. The app does not ask shoppers for names, contact information, demographics, body measurements, photos or free text.
 
-If this work is run as university research rather than commercial activity, REB / Tri-Council Policy Statement requirements may apply instead of (or in addition to) PIPEDA. The technical safeguards below remain the same.
+## Data flow
 
-## What we collect
+- GitHub Pages serves the application and product images. Supabase stores carts, responses, requests, catalog and stock in the configured project. The hosting providers may keep their own network and operational logs.
+- Check-in creates a random visit ID. The room, visit ID, garment and size selections, item status and timestamps support room handoff and dwell-time estimates. Requests also record their source garment, target size and fulfilment status.
+- Survey C stores a response ID, visit ID, timestamp, variation, four ratings and stated purchase intent. Archived survey versions have separate tables. There is no purchase history or payment data.
+- Matching sends the variation and four ratings to a Supabase database function. It does not send the visit ID to the matcher or call an external AI service.
+- The browser keeps answers and retries in memory. Closing or reloading the page can discard unsaved answers. An active room assignment can be loaded again from Supabase. Reloading does not clear the room.
 
-Per survey completion:
+## Access boundaries
 
-| Field | Purpose |
-|-------|---------|
-| Anonymous session UUID (`session_token`) | Link ratings and item requests within one kiosk visit |
-| Selected garment ID | Know which product was tried on |
-| Fabric, fit, colour, and price ratings (1–5) | Measure product feedback |
-| Purchase intent (YES / NO) | Measure conversion vs. leave-for-alternatives |
-| Item-request rows (alternate size / recommendation) | Help staff fulfill a request on the floor |
-| Coarse timestamp (hour precision for analytics) | Trend analysis |
+The demo uses the public Supabase key. The survey tables allow anonymous inserts. Dashboard and CSV data come from counts and sums grouped by UTC day, garment and intent. These aggregates omit visit IDs, although small groups can reveal individual ratings.
 
-## What we do **not** collect
+The attendant controls have **no staff sign-in**. Public clients can read cart and cart-item data, including visit IDs, see active requests and operate room and request controls. A visit ID links records and cannot prove who is using a device. A room number and time could identify a shopper to someone with other information. Do not treat this deployment as private.
 
-- Names, emails, phone numbers, or account credentials from shoppers
-- Demographics (age, gender, ethnicity, income)
-- Height, weight, body measurements, or biometrics
-- Free-text comments
-- Photos, camera access, or device fingerprints
-- Cookies or durable device storage of survey answers
-
-The shopper session token lives in the browser's JavaScript memory only. It is cleared on **Start Over** or when the page is reloaded. Nothing participant-related is written to `localStorage` or IndexedDB.
-
-## Purpose
-
-Anonymous product feedback from physical fitting-room try-ons, so retailers can see which attributes drive purchase intent and which create friction. When a shopper declines purchase, ratings are used to suggest in-stock alternatives.
-
-## Processors and cross-border transfer
-
-| Processor | Role | Region |
-|-----------|------|--------|
-| **Supabase** | Stores survey responses and catalog data | Per your Supabase project region |
-| **Render** | Hosts the recommender API | Per your Render region |
-| **Google Gemini** | Optional embeddings and ranking when a shopper asks for alternatives | United States (Google AI) |
-
-When recommendations are requested, **four attribute ratings and catalog metadata** are sent to Google Gemini as prompt text. No session token, name, or contact information is included. This is a cross-border transfer that PIPEDA requires disclosing.
+Before involving real shoppers, restrict staff and kiosk permissions at the database, isolate rooms, review small-group reporting, verify cleanup and agree on data handling with the research or retail partner.
 
 ## Retention
 
-- **Session linkage** (`session_token` on survey rows) is nullified after **24 hours**. Ratings and intent remain for aggregate analytics.
-- **Item requests** are deleted after **1 day** (operational fulfillment window).
-- **Cleared fitting-room carts** are deleted after **24 hours**.
-- Active carts auto-clear after **10 minutes** of no shopper activity (lazy expiry on read).
-- The in-memory kiosk token ends when the session resets.
+The [cleanup function](supabase/add-retention-policy.sql) implements these rules on each run.
 
-See `supabase/add-retention-policy.sql`.
+| Record | Action |
+| --- | --- |
+| Survey responses older than 24 hours | Clear the visit ID. Retain the ratings, intent, item, response ID and timestamp for analysis. |
+| Requests older than one day | Delete the request. |
+| Active carts idle for ten minutes | Mark the cart cleared. Cart reads also check this deadline. |
+| Carts cleared more than 24 hours ago | Delete the cart and its items. |
 
-## Access and deletion
+The database bundles schedule hourly cleanup when `pg_cron` is installed. Check for an active job named `purge-expired-session-tokens` in `cron.job` and verify successful runs. Without that extension, cleanup requires an operator or scheduler to run the following as a privileged role.
 
-Because responses are anonymous, **we cannot fulfill individual access or deletion requests**: there is no reliable way to prove which row belongs to a given person. Aggregate insights (and CSV export) expose only counts, averages, and rates — never per-response rows or session tokens.
+```sql
+select public.purge_expired_session_tokens();
+```
 
-## Safeguards
-
-- Survey tables allow anonymous **insert only** (no public table SELECT).
-- The retailer insights dashboard is public for this demo, but the read RPC
-  returns **aggregates only** (one row per UTC day × item × intent with
-  counts/sums). Individual survey responses and session tokens never leave
-  Postgres via that path.
-- Writes use short timeouts and in-memory retries so flaky networks do not
-  silently drop responses without offering Retry.
-- Production builds do not log full survey payloads (including session tokens)
-  to the browser console.
-
-## Contact
-
-For questions about this prototype's privacy design, contact the project maintainers for your deployment.
+These thresholds apply at the next successful cleanup. The function does not manage backups or provider logs. For questions about a specific deployment, contact its operator.

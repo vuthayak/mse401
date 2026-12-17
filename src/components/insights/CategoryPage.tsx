@@ -20,11 +20,15 @@ import {
   INSIGHT_ATTRIBUTES,
   type SurveyCInsightRow,
 } from '../../lib/fetchSurveyCInsights';
-import { catalogImageUrl } from '../../lib/recommendItem';
+import { catalogImageUrl } from '../../lib/catalogImage';
 import {
+  HEALTH_NOTE,
+  VALUE_NOTE,
+  attributeHealthOrder,
   driverLabel,
   formatCurrency,
-  primaryRejectionReason,
+  rankedRejections,
+  rejectionDetail,
   revenueFor,
 } from '../../lib/storeInsights';
 import {
@@ -80,7 +84,7 @@ function ChildCard({
           <>
             <div className="insights-cat-stats">
               <span>
-                Conversion <strong>{stats.purchaseRate}%</strong>
+                Purchase intent <strong>{stats.purchaseRate}%</strong>
               </span>
               <span>
                 Avg <strong>{stats.overallMean.toFixed(1)}</strong>
@@ -117,9 +121,9 @@ function VariationCard({
       <div className="insights-product-body">
         <h3 className="insights-product-title">
           {node.label}
-          {node.priceCad ? (
+          {stats.unitPrice !== null ? (
             <span className="insights-product-price">
-              {formatCurrency(node.priceCad)}
+              {formatCurrency(stats.unitPrice)}
             </span>
           ) : null}
         </h3>
@@ -127,7 +131,7 @@ function VariationCard({
           {item ? `${item.title} · ` : ''}
           {stats.responses} try-on{stats.responses === 1 ? '' : 's'}
           {stats.responses > 0
-            ? ` · ${stats.purchaseRate}% conversion`
+            ? ` · ${stats.purchaseRate}% purchase intent`
             : ''}
         </p>
         {stats.responses === 0 ? (
@@ -166,18 +170,18 @@ export function CategoryPage() {
   );
 
   const stats = useMemo(
-    () => (node ? summarizeItemSubset(rows, leafItemIds(node)) : null),
-    [rows, node],
+    () => (node ? summarizeItemSubset(scoped, leafItemIds(node)) : null),
+    [scoped, node],
   );
 
   const childStats = useMemo(() => {
     const map = new Map<string, SubsetStats>();
     if (!node) return map;
     for (const child of node.children) {
-      map.set(child.id, summarizeItemSubset(rows, leafItemIds(child)));
+      map.set(child.id, summarizeItemSubset(scoped, leafItemIds(child)));
     }
     return map;
-  }, [rows, node]);
+  }, [scoped, node]);
 
   const exportFn = useCallback(() => {
     if (!path || path.length === 0) return;
@@ -199,9 +203,9 @@ export function CategoryPage() {
   }
 
   const revenue = revenueFor(scoped);
-  const rejection = primaryRejectionReason(
-    scoped.filter((row) => row.intent === 'NO'),
-  );
+  const rejections = rankedRejections(scoped);
+  const rejection = rejections[0] ?? null;
+  const hasDeclines = stats.responses > stats.purchaseCount;
   const showingVariations =
     node.children.length > 0 &&
     node.children.every((child) => child.level === 'variation');
@@ -253,28 +257,25 @@ export function CategoryPage() {
             }
           />
           <Kpi
-            label="Conversion rate"
-            value={`${stats.purchaseRate}%`}
+            label="Purchase intent"
+            value={stats.responses ? `${stats.purchaseRate}%` : '—'}
             hint={`${stats.purchaseCount} intended to buy`}
             tone="positive"
           />
           <Kpi
-            label="Lost revenue"
+            label="Est. “No” value"
             value={formatCurrency(revenue.unrealized)}
-            hint={`${formatCurrency(revenue.realized)} realized`}
+            hint={`${formatCurrency(revenue.realized)} for “Yes”`}
             tone="negative"
           />
           <Kpi
-            label="Primary rejection reason"
+            label="Top issue among “No”"
             value={driverLabel(rejection)}
-            hint={
-              rejection
-                ? `${rejection.share}% of walk-aways rated it ≤2`
-                : 'No walk-aways recorded'
-            }
+            hint={rejectionDetail(rejection)}
             compact
           />
         </motion.div>
+        <p className="insights-footnote">{VALUE_NOTE}</p>
       </section>
 
       {stats.responses > 0 ? (
@@ -286,11 +287,11 @@ export function CategoryPage() {
         >
           <h3 className="insights-panel-title">Attribute health</h3>
           <p className="insights-panel-desc">
-            Mean score (1–5) and share of unhappy ratings (≤2) within{' '}
-            {node.label}.
+            {hasDeclines ? 'Ranked by issue frequency among “No” responses. ' : ''}
+            {HEALTH_NOTE}
           </p>
           <ul className="insights-attr-list">
-            {INSIGHT_ATTRIBUTES.map((key) => (
+            {attributeHealthOrder(rejections).map((key, index) => (
               <li key={key} className="insights-attr-row">
                 <div className="insights-attr-meta">
                   <span className="insights-attr-name">
@@ -298,7 +299,8 @@ export function CategoryPage() {
                   </span>
                   <span className="insights-attr-stats">
                     {stats.attributes[key].mean.toFixed(1)} avg ·{' '}
-                    {stats.attributes[key].unhappyRate}% unhappy
+                    {stats.attributes[key].unhappyRate}% issues overall
+                    {hasDeclines ? ` · ${rejections[index]?.share ?? 0}% of “No”` : ''}
                   </span>
                 </div>
                 <RatingBar value={stats.attributes[key].mean} />

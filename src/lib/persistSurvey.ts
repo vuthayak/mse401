@@ -3,7 +3,7 @@ import type {
   SurveyBResponse,
   SurveyCResponse,
 } from '../types/survey';
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, isOnline, OfflineError, withRetry } from './withRetry';
 
 export type PersistOutcome =
@@ -16,23 +16,11 @@ type SurveyTable =
   | 'survey_b_responses'
   | 'survey_c_responses';
 
-function logDev(label: string, record: unknown): void {
-  if (import.meta.env.DEV) {
-    console.log(label, record);
-  }
-}
-
 async function persistSurveyRow(
   table: SurveyTable,
   record: SurveyAResponse | SurveyBResponse | SurveyCResponse,
-  logLabel: string,
+  callerSignal?: AbortSignal,
 ): Promise<PersistOutcome> {
-  logDev(logLabel, record);
-
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'skipped', reason: 'not_configured' };
@@ -50,20 +38,18 @@ async function persistSurveyRow(
         .insert(record as never)
         .abortSignal(signal);
 
-      if (error) {
-        // 23505 = unique_violation — same client-generated id already saved.
-        if (error.code === '23505') {
-          return;
-        }
-        throw error;
-      }
-    });
+      if (!error) return;
+      // A lost acknowledgement can mean this UUID was already inserted.
+      // Only the response primary key identifies this particular retry.
+      if (
+        error.code === '23505' &&
+        error.message.includes(`"${table}_pkey"`)
+      ) return;
+      throw error;
+    }, { signal: callerSignal });
 
     return { status: 'saved', recordId: record.id };
   } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('supabase_insert_error', error);
-    }
     return {
       status: 'error',
       message: errorMessage(error, 'Could not save response'),
@@ -74,17 +60,18 @@ async function persistSurveyRow(
 export async function persistSurveyAResponse(
   record: SurveyAResponse,
 ): Promise<PersistOutcome> {
-  return persistSurveyRow('survey_a_responses', record, 'survey_a_response');
+  return persistSurveyRow('survey_a_responses', record);
 }
 
 export async function persistSurveyBResponse(
   record: SurveyBResponse,
 ): Promise<PersistOutcome> {
-  return persistSurveyRow('survey_b_responses', record, 'survey_b_response');
+  return persistSurveyRow('survey_b_responses', record);
 }
 
 export async function persistSurveyCResponse(
   record: SurveyCResponse,
+  signal?: AbortSignal,
 ): Promise<PersistOutcome> {
-  return persistSurveyRow('survey_c_responses', record, 'survey_c_response');
+  return persistSurveyRow('survey_c_responses', record, signal);
 }

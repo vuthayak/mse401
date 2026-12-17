@@ -41,9 +41,22 @@ describe('summarizeItemSubset', () => {
     expect(stats.responses).toBe(3);
     expect(stats.purchaseCount).toBe(2);
     expect(stats.purchaseRate).toBe(66.7);
-    expect(stats.attributes.fit.mean).toBeCloseTo(3.7, 1);
-    expect(stats.attributes.fit.unhappyRate).toBeCloseTo(33.3, 1);
-    expect(stats.weakestAttribute).toBe('price');
+    expect(stats.attributes.fit.mean).toBe(1);
+    expect(stats.attributes.fit.unhappyRate).toBe(100);
+    expect(stats.weakestAttribute).toBe('fit');
+  });
+
+  it.each([
+    [1, 1, 100], [2, 3, 100], [3, 5, 0], [4, 3, 100], [5, 1, 100],
+  ])('scores fit %i as health %i with %i%% issues', (fit, mean, unhappyRate) => {
+    const item = rows[0].selected_item;
+    const row = makeInsightFact({
+      selected_item: item, created_at: rows[0].created_at, intent: 'NO',
+      fabric: 3, colour: 3, price: 3, fit, response_count: 3,
+    });
+    const stats = summarizeItemSubset([row], [item]);
+    expect(stats.attributes.fit).toEqual({ mean, unhappyRate });
+    expect(stats.overallMean).toBe((9 + mean) / 4);
   });
 
   it('returns zeros for an empty subset', () => {

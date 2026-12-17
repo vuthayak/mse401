@@ -4,7 +4,7 @@ import {
   type AttendantRequest,
   type RequestStatus,
 } from '../../lib/attendantQueue';
-import { catalogImageUrl } from '../../lib/recommendItem';
+import { catalogImageUrl } from '../../lib/catalogImage';
 import { SPRING } from '../../lib/motion';
 
 export type ExitDirection = 'left' | 'right' | null;

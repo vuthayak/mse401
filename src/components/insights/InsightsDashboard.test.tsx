@@ -1,7 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeInsightFact } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { CategoryPage } from './CategoryPage';
@@ -81,9 +81,15 @@ function renderInsights(route = '/insights') {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(NOW_ISO));
   vi.clearAllMocks();
   fetchSurveyCInsights.mockResolvedValue({ status: 'ok', rows: FIXTURE });
   downloadInsightsWorkbook.mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('Insights layout load states', () => {
@@ -132,26 +138,32 @@ describe('Insights layout load states', () => {
 });
 
 describe('FR-05a (MVP built) - try-on count and conversion per SKU', () => {
-  it('renders Try-ons and Conversion columns on top and worst tables', async () => {
+  it('shows try-ons and stated purchase intent on both SKU tables', async () => {
     renderInsights();
     await screen.findByText('Top performers');
     expect(screen.getByText('Worst performers')).toBeTruthy();
     expect(screen.getAllByRole('table').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Try-ons').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Conversion').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('columnheader', { name: 'Purchase intent' })).toHaveLength(2);
   });
 });
 
 describe('FR-05b (MVP built) - top-rejected attributes per SKU', () => {
-  it('shows the single Primary rejection column available today', async () => {
+  it('reports a top issue from No responses', async () => {
     renderInsights();
     await screen.findByRole('heading', { name: 'Worst performers' });
-    expect(screen.getByText('Primary rejection')).toBeInTheDocument();
+    expect(screen.getByText('Top issue')).toBeInTheDocument();
   });
 
-  it.todo(
-    'shows the top 3 most-rejected attributes per SKU ranked by rejection frequency',
-  );
+  it('shows the top three issues in the SKU drill-down, with fit first on severity', async () => {
+    renderInsights('/insights/c/hoodies/zip-hoodies/essential-zip-hoodie');
+    await screen.findByRole('heading', { name: 'Attribute health' });
+    const issues = screen.getAllByText(/100% of “No”$/);
+    expect(issues).toHaveLength(3);
+    expect(issues.map((issue) => issue.previousElementSibling?.textContent))
+      .toEqual(['Fit', 'Fabric', 'Price']);
+    expect(screen.getByText(/reported a loose or tight fit/)).toBeInTheDocument();
+  });
 });
 
 describe('FR-05c (Built) - filter by date range and product category', () => {
@@ -181,11 +193,13 @@ describe('FR-05c (Built) - filter by date range and product category', () => {
 });
 
 describe('FR-02c (Built, logic complete) - conversion by item and date range', () => {
-  it('shows conversion rate in executive KPIs and SKU tables', async () => {
+  it('identifies intent estimates and avoids claiming actual sales', async () => {
     renderInsights();
     await screen.findByRole('heading', { name: 'Executive summary' });
-    expect(screen.getByText('Conversion rate')).toBeInTheDocument();
-    expect(screen.getAllByText('Conversion').length).toBeGreaterThan(0);
+    expect(screen.getByText('4 of 10 intended to buy')).toBeInTheDocument();
+    expect(screen.getByText(/Sales are unverified/)).toBeInTheDocument();
+    expect(screen.queryByText(/lost revenue|realized revenue/i)).toBeNull();
+    expect(screen.getAllByRole('columnheader', { name: 'Purchase intent' })).toHaveLength(2);
   });
 
   it.todo(
@@ -194,16 +208,43 @@ describe('FR-02c (Built, logic complete) - conversion by item and date range', (
 });
 
 describe('FR-08a (MVP built) - rank attributes by rejection frequency', () => {
-  it('shows attribute health with mean and unhappy rate on category pages', async () => {
+  it('shows the live price only on variations represented in the aggregate data', async () => {
+    fetchSurveyCInsights.mockResolvedValueOnce({
+      status: 'ok', rows: [{ ...FIXTURE[0], unit_price: 91.25 }],
+    });
+    renderInsights('/insights/c/jackets/windbreakers/nike-windrunner');
+    await screen.findByText('$91.25');
+    expect(screen.getByText('$365 for “Yes”')).toBeInTheDocument();
+    expect(screen.queryByText('$120')).toBeNull();
+  });
+
+  it('shows attribute health with mean and issue rate on category pages', async () => {
     renderInsights('/insights/c/hoodies');
     await screen.findByText('Attribute health');
     expect(screen.getByText('Fabric')).toBeTruthy();
-    expect(screen.getAllByText(/% unhappy/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/% issues overall/i).length).toBeGreaterThan(0);
   });
 
-  it.todo(
-    'ranks attributes by rejection frequency per SKU (weakestAttribute is computed but not rendered)',
-  );
+  it('ranks SKU issues by frequency among No responses and exports the same order', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({
+      status: 'ok',
+      rows: [
+        FIXTURE[1],
+        makeInsightFact({
+          selected_item: FIXTURE[1].selected_item, created_at: NOW_ISO,
+          intent: 'NO', fabric: 4, colour: 4, price: 1, fit: 3, response_count: 2,
+        }),
+      ],
+    });
+    renderInsights('/insights/c/hoodies/zip-hoodies/essential-zip-hoodie');
+    await screen.findByText('Attribute health');
+    expect(screen.getByText(/100% of “No”$/).previousElementSibling).toHaveTextContent('Price');
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    const [sheets] = downloadInsightsWorkbook.mock.calls[0];
+    expect(sheets[1].rows.slice(-4).map((row: string[]) => row[0]))
+      .toEqual(['Price', 'Fit', 'Fabric', 'Colour']);
+  });
 });
 
 describe('FR-08b / FR-12 (Built) - export CSV with current filters', () => {

@@ -18,7 +18,7 @@ export function SkuPerformanceTable({
   if (rows.length === 0) {
     return (
       <p className="insights-product-empty">
-        No SKUs with responses in this period.
+        No SKUs match this ranking for the period.
       </p>
     );
   }
@@ -34,11 +34,11 @@ export function SkuPerformanceTable({
               Try-ons
             </th>
             <th scope="col" className="insights-table-num">
-              Conversion
+              Purchase intent
             </th>
-            <th scope="col">{isTop ? 'Top driver' : 'Primary rejection'}</th>
+            <th scope="col">{isTop ? 'Top strength' : 'Top issue'}</th>
             <th scope="col" className="insights-table-num">
-              {isTop ? 'Realized revenue' : 'Unrealized revenue'}
+              {isTop ? 'Est. “Yes” value' : 'Est. “No” value'}
             </th>
             <th scope="col">Suggested action</th>
           </tr>
@@ -72,7 +72,7 @@ export function SkuPerformanceTable({
                   </span>
                   {driver ? (
                     <span className="insights-table-sub">
-                      {driver.share}% of {isTop ? 'buyers' : 'walk-aways'}
+                      {driver.share}% of {isTop ? '“Yes”' : '“No”'}
                     </span>
                   ) : null}
                 </td>

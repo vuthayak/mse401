@@ -1,11 +1,6 @@
--- Read path for the retailer insights dashboard.
--- Returns Survey C rows without session_token (no direct table SELECT for anon).
--- Run in Supabase → SQL Editor after survey_c_responses exists.
---
--- IMPORTANT: After this file, run add-insights-aggregates.sql so the dashboard
--- receives day/item/intent aggregates only (no per-response rows) and anon
--- can call the RPC for the public demo. Do not leave the per-response
--- shape from this file as the live function in production demos.
+-- Historical migration only. Do not run it for the current dashboard.
+-- It exposes individual responses. The setup and upgrade bundles use
+-- add-insights-aggregates.sql instead.
 
 create or replace function public.get_survey_c_insights_rows()
 returns table (

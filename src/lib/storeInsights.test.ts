@@ -5,6 +5,8 @@ import {
   formatCurrency,
   primaryRejectionReason,
   primaryStrength,
+  rankedRejections,
+  revenueFor,
   rowsInPeriod,
   skuPerformanceSplit,
   storeExecutiveMetrics,
@@ -75,6 +77,15 @@ describe('rowsInPeriod', () => {
     ]);
   });
 
+  it('excludes future and malformed dates from both rolling and all-time reports', () => {
+    const rows = [FIXTURE[0], { ...FIXTURE[0], created_at: '2099-01-01' },
+      { ...FIXTURE[0], created_at: 'invalid' }];
+    for (const period of ['7d', 'all'] as const) {
+      expect(rowsInPeriod(rows, period, NOW)).toEqual([FIXTURE[0]]);
+      expect(volumeOverTime(rows, period, NOW).buckets.reduce((n, b) => n + b.tryOns, 0)).toBe(1);
+    }
+  });
+
   it('filters to the last month', () => {
     const rows = rowsInPeriod(FIXTURE, '1m', NOW);
     expect(rows).toHaveLength(3);
@@ -88,7 +99,8 @@ describe('rowsInPeriod', () => {
 
 describe('formatCurrency', () => {
   it('formats CAD without cents', () => {
-    expect(formatCurrency(120)).toMatch(/\$120/);
+    expect(formatCurrency(120)).toBe('$120');
+    expect(formatCurrency(29.9)).toBe('$29.90');
   });
 });
 
@@ -100,9 +112,32 @@ describe('primaryRejectionReason', () => {
   it('picks the attribute with the highest unhappy share', () => {
     const walkAways = FIXTURE.filter((r) => r.intent === 'NO');
     const driver = primaryRejectionReason(walkAways);
-    // Both walk-aways rate fit ≤2; one also has a lower fit mean (1 vs 2).
-    expect(driver?.attribute).toBe('fit');
+    // Fit and price tie on frequency. Price has the lower mean (1.5 vs 2).
+    expect(driver?.attribute).toBe('price');
     expect(driver?.share).toBe(100);
+  });
+});
+
+describe('directional fit drivers', () => {
+  const neutral = {
+    selected_item: FIXTURE[0].selected_item,
+    created_at: NOW.toISOString(), fabric: 3, colour: 3, price: 3,
+  };
+
+  it('treats both directions as issues, even when their raw scores average to three', () => {
+    const rows = [1, 2, 3, 4, 5].map((fit) =>
+      makeInsightFact({ ...neutral, intent: 'NO', fit }));
+    expect(rankedRejections(rows)).toEqual([{ attribute: 'fit', share: 80 }]);
+    expect(primaryRejectionReason([rows[2]])).toBeNull();
+    expect(primaryStrength(rows)).toBeNull();
+  });
+
+  it('only treats just-right fit as a strength and ignores opposite-intent feedback', () => {
+    const exact = makeInsightFact({ ...neutral, fit: 3, intent: 'YES', response_count: 2 });
+    const tight = makeInsightFact({ ...neutral, fit: 5, intent: 'YES' });
+    expect(primaryStrength([tight])).toBeNull();
+    expect(primaryStrength([exact, tight, FIXTURE[1]])).toEqual({ attribute: 'fit', share: 66.7 });
+    expect(primaryRejectionReason([tight])).toBeNull();
   });
 });
 
@@ -125,7 +160,7 @@ describe('storeExecutiveMetrics', () => {
     expect(metrics.tryOns).toBe(5);
     expect(metrics.conversions).toBe(3);
     expect(metrics.conversionRate).toBe(60);
-    expect(metrics.primaryRejection?.attribute).toBe('fit');
+    expect(metrics.primaryRejection?.attribute).toBe('price');
   });
 
   it('handles empty rows', () => {
@@ -136,7 +171,37 @@ describe('storeExecutiveMetrics', () => {
   });
 });
 
+describe('list price estimates', () => {
+  it('keeps feedback without a catalog match and excludes it from list value', () => {
+    const metrics = storeExecutiveMetrics([{ ...FIXTURE[0], unit_price: null }]);
+    expect(metrics.tryOns).toBe(1);
+    expect(metrics.conversions).toBe(1);
+    expect(metrics.realizedRevenue).toBe(0);
+  });
+
+  it('totals fractional CAD prices in cents and separates Yes and No', () => {
+    const row = { ...FIXTURE[0], unit_price: 24.95 };
+    expect(revenueFor([{ ...row, response_count: 3 }, { ...row, intent: 'NO' }]))
+      .toEqual({ realized: 74.85, unrealized: 24.95 });
+    expect(formatCurrency(24.95)).toBe('$24.95');
+  });
+});
+
 describe('skuPerformanceSplit', () => {
+  it('compares rates before rounding and never lists a zero-intent SKU as top', () => {
+    const nike = FIXTURE[0].selected_item;
+    const rows = [
+      { ...FIXTURE[0], response_count: 1000 },
+      { ...FIXTURE[1], selected_item: nike, response_count: 1001 },
+      { ...FIXTURE[2], response_count: 1001 },
+      { ...FIXTURE[1], selected_item: FIXTURE[2].selected_item, response_count: 1000 },
+    ];
+    const split = skuPerformanceSplit(rows);
+    expect(split.storeConversionRate).toBe(50);
+    expect(split.worst.map((sku) => sku.node.id)).toEqual(['nike-windrunner']);
+    expect(skuPerformanceSplit([FIXTURE[1]]).top).toEqual([]);
+  });
+
   it('splits SKUs around the store conversion average', () => {
     const split = skuPerformanceSplit(FIXTURE, 3);
     expect(split.storeConversionRate).toBe(60);

@@ -1,10 +1,10 @@
 import type { PersistOutcome } from './persistSurvey';
 import {
-  subscribeToTables,
+  subscribeToTable,
   type ConnectionMode,
   type SubscribeHandle,
 } from './realtimeSubscription';
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, isOnline, OfflineError, withRetry } from './withRetry';
 
 export type { ConnectionMode, SubscribeHandle };
@@ -126,306 +126,117 @@ export async function fetchActiveCart(
   storeId = 'kw-flagship',
   signal?: AbortSignal,
 ): Promise<CartOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
-  if (signal?.aborted) {
-    return { status: 'error', message: 'Request cancelled.' };
-  }
-
-  try {
-    const data = await withRetry(
-      async (attemptSignal) => {
-        const { data: rows, error } = await supabase
-          .rpc('get_active_cart', {
-            p_fitting_room: fittingRoom,
-            p_store_id: storeId,
-          })
-          .abortSignal(attemptSignal);
-
-        if (error) throw error;
-        return rows;
-      },
-      { signal },
-    );
-
-    const carts = rowsToCarts((data ?? []) as ApiCartRow[]);
-    return { status: 'ok', cart: carts[0] ?? null };
-  } catch (error) {
-    if (signal?.aborted) {
-      return { status: 'error', message: 'Request cancelled.' };
-    }
-    if (import.meta.env.DEV) {
-      console.error('get_active_cart_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not load cart'),
-    };
-  }
+  const result = await readCarts(storeId, signal, fittingRoom);
+  return result.status === 'ok'
+    ? { status: 'ok', cart: result.carts[0] ?? null }
+    : result;
 }
 
-export async function fetchRoomCarts(
+export function fetchRoomCarts(
   storeId = 'kw-flagship',
   signal?: AbortSignal,
 ): Promise<RoomCartsOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
+  return readCarts(storeId, signal);
+}
 
+async function readCarts(
+  storeId: string,
+  signal?: AbortSignal,
+  room?: number,
+): Promise<RoomCartsOutcome> {
   const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'unavailable', reason: 'not_configured' };
-  }
-
-  if (signal?.aborted) {
-    return { status: 'error', message: 'Request cancelled.' };
-  }
+  if (!supabase) return { status: 'unavailable', reason: 'not_configured' };
 
   try {
-    const data = await withRetry(
-      async (attemptSignal) => {
-        const { data: rows, error } = await supabase
-          .rpc('get_room_carts', { p_store_id: storeId })
-          .abortSignal(attemptSignal);
-
-        if (error) throw error;
-        return rows;
-      },
-      { signal },
-    );
-
-    return {
-      status: 'ok',
-      carts: rowsToCarts((data ?? []) as ApiCartRow[]),
-    };
+    const rows = await withRetry(async (attemptSignal) => {
+      const query = room === undefined
+        ? supabase.rpc('get_room_carts', { p_store_id: storeId })
+        : supabase.rpc('get_active_cart', { p_store_id: storeId, p_fitting_room: room });
+      const { data, error } = await query.abortSignal(attemptSignal);
+      if (error) throw error;
+      return data as ApiCartRow[] | null;
+    }, { signal });
+    return { status: 'ok', carts: rowsToCarts(rows ?? []) };
   } catch (error) {
-    if (signal?.aborted) {
-      return { status: 'error', message: 'Request cancelled.' };
-    }
-    if (import.meta.env.DEV) {
-      console.error('get_room_carts_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not load room carts'),
-    };
+    return { status: 'error', message: errorMessage(error, 'Could not load carts') };
   }
 }
 
-export async function assignCart(params: {
+type CartWrite =
+  | { rpc: 'assign_cart'; args: {
+      p_fitting_room: number; p_store_id: string; p_session_token: string; p_variation_ids: string[];
+    } }
+  | { rpc: 'clear_cart' | 'finish_cart' | 'touch_cart_activity'; args: { p_cart_id: string } }
+  | { rpc: 'set_cart_item_status'; args: { p_item_id: string; p_status: CartItemStatus } };
+
+async function writeCart(operation: CartWrite): Promise<PersistOutcome> {
+  const supabase = getSupabase();
+  if (!supabase) return { status: 'skipped', reason: 'not_configured' };
+  if (!isOnline()) return { status: 'error', message: new OfflineError().message };
+
+  try {
+    const recordId = await withRetry(async (signal) => {
+      const { data, error } = await supabase
+        .rpc(operation.rpc, operation.args)
+        .abortSignal(signal);
+      if (error) throw error;
+      if (!data) throw new Error('This visit is no longer active.');
+      if (operation.rpc === 'assign_cart') return data as string;
+      return operation.rpc === 'set_cart_item_status'
+        ? operation.args.p_item_id
+        : operation.args.p_cart_id;
+    });
+    return { status: 'saved', recordId };
+  } catch (error) {
+    return { status: 'error', message: errorMessage(error, 'Could not update cart') };
+  }
+}
+
+export function assignCart(params: {
   fittingRoom: number;
   variationIds: string[];
   sessionToken: string;
   storeId?: string;
 }): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  if (!isOnline()) {
-    return { status: 'error', message: new OfflineError().message };
-  }
-
-  try {
-    const cartId = await withRetry(async (signal) => {
-      const { data, error } = await supabase
-        .rpc('assign_cart', {
-          p_fitting_room: params.fittingRoom,
-          p_store_id: params.storeId ?? 'kw-flagship',
-          p_session_token: params.sessionToken,
-          p_variation_ids: params.variationIds,
-        })
-        .abortSignal(signal);
-
-      if (error) throw error;
-      return data as string;
-    });
-
-    return { status: 'saved', recordId: cartId };
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('assign_cart_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not assign cart'),
-    };
-  }
+  return writeCart({
+    rpc: 'assign_cart',
+    args: {
+      p_fitting_room: params.fittingRoom,
+      p_store_id: params.storeId ?? 'kw-flagship',
+      p_session_token: params.sessionToken,
+      p_variation_ids: params.variationIds,
+    },
+  });
 }
 
-export async function clearRoomCart(
-  fittingRoom: number,
-  storeId = 'kw-flagship',
-): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  if (!isOnline()) {
-    return { status: 'error', message: new OfflineError().message };
-  }
-
-  try {
-    await withRetry(async (signal) => {
-      const { error } = await supabase
-        .rpc('clear_room_cart', {
-          p_fitting_room: fittingRoom,
-          p_store_id: storeId,
-        })
-        .abortSignal(signal);
-
-      if (error) throw error;
-    });
-
-    return { status: 'saved', recordId: String(fittingRoom) };
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('clear_room_cart_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not clear room'),
-    };
-  }
+export function clearRoomCart(cartId: string): Promise<PersistOutcome> {
+  return writeCart({ rpc: 'clear_cart', args: { p_cart_id: cartId } });
 }
 
-export async function finishCart(cartId: string): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  if (!isOnline()) {
-    return { status: 'error', message: new OfflineError().message };
-  }
-
-  try {
-    await withRetry(async (signal) => {
-      const { error } = await supabase
-        .rpc('finish_cart', { p_cart_id: cartId })
-        .abortSignal(signal);
-
-      if (error) throw error;
-    });
-
-    return { status: 'saved', recordId: cartId };
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('finish_cart_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not finish cart'),
-    };
-  }
+export function finishCart(cartId: string): Promise<PersistOutcome> {
+  return writeCart({ rpc: 'finish_cart', args: { p_cart_id: cartId } });
 }
 
-export async function touchCartActivity(
-  cartId: string,
-): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  if (!isOnline()) {
-    return { status: 'error', message: new OfflineError().message };
-  }
-
-  try {
-    await withRetry(async (signal) => {
-      const { error } = await supabase
-        .rpc('touch_cart_activity', { p_cart_id: cartId })
-        .abortSignal(signal);
-
-      if (error) throw error;
-    });
-
-    return { status: 'saved', recordId: cartId };
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('touch_cart_activity_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not update cart activity'),
-    };
-  }
+export function touchCartActivity(cartId: string): Promise<PersistOutcome> {
+  return writeCart({ rpc: 'touch_cart_activity', args: { p_cart_id: cartId } });
 }
 
-export async function setCartItemStatus(
-  itemId: string,
-  status: CartItemStatus,
-): Promise<PersistOutcome> {
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
-  if (!isOnline()) {
-    return { status: 'error', message: new OfflineError().message };
-  }
-
-  try {
-    await withRetry(async (signal) => {
-      const { error } = await supabase
-        .rpc('set_cart_item_status', {
-          p_item_id: itemId,
-          p_status: status,
-        })
-        .abortSignal(signal);
-
-      if (error) throw error;
-    });
-
-    return { status: 'saved', recordId: itemId };
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.error('set_cart_item_status_error', error);
-    }
-    return {
-      status: 'error',
-      message: errorMessage(error, 'Could not update item status'),
-    };
-  }
+export function setCartItemStatus(itemId: string, status: CartItemStatus): Promise<PersistOutcome> {
+  return writeCart({ rpc: 'set_cart_item_status', args: { p_item_id: itemId, p_status: status } });
 }
 
+// Assigning items and changing their status also updates the parent cart
+// in the same transaction. A single filtered subscription covers both.
 export function subscribeToCarts(options: {
+  fittingRoom?: number;
   onChange: () => void;
   onConnectionChange: (mode: ConnectionMode) => void;
 }): SubscribeHandle {
-  return subscribeToTables({
-    channel: 'fitting-room-carts',
-    tables: ['fitting_room_carts', 'fitting_room_cart_items'],
+  const room = options.fittingRoom;
+  return subscribeToTable({
+    channel: `fitting-room-carts-${room ?? 'all'}`,
+    table: 'fitting_room_carts',
+    filter: room ? `fitting_room=eq.${room}` : undefined,
     onChange: options.onChange,
     onConnectionChange: options.onConnectionChange,
   });

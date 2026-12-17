@@ -87,7 +87,7 @@ export function SurveyA() {
   };
 
   // Survey A is an unrouted wording variant kept for reference. Live
-  // recommendations run through Survey C, which calls the recommender API.
+  // recommendations run through Survey C, which queries stock in Supabase.
   if (step === 'result' && response && selectedItem) {
     return (
       <div className="app-shell" style={{ background: '#f0f0f0' }}>

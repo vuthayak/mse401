@@ -15,6 +15,8 @@ export interface AttributeStats {
 /** Aggregate metrics for any slice of the catalog (a taxonomy node). */
 export interface SubsetStats {
   responses: number;
+  /** Available only for a single variation with a matching catalog price. */
+  unitPrice: number | null;
   purchaseCount: number;
   purchaseRate: number;
   overallMean: number;
@@ -80,6 +82,7 @@ export function summarizeItemSubset(
 
   return {
     responses,
+    unitPrice: ids.size === 1 ? subset[0]?.unit_price ?? null : null,
     purchaseCount,
     purchaseRate:
       responses === 0 ? 0 : roundPct(purchaseCount / responses),

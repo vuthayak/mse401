@@ -31,7 +31,10 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       reject(new DOMException('Aborted', 'AbortError'));
       return;
     }
-    const timer = setTimeout(resolve, ms);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
     const onAbort = () => {
       clearTimeout(timer);
       reject(new DOMException('Aborted', 'AbortError'));
@@ -157,14 +160,12 @@ export async function withRetry<T>(
     callerSignal?.addEventListener('abort', onCallerAbort);
 
     try {
-      return await fn(attemptController.signal);
+      const result = await fn(attemptController.signal);
+      attemptController.signal.throwIfAborted();
+      return result;
     } catch (error) {
-      const timedOut =
-        attemptController.signal.aborted && !callerSignal?.aborted;
-      const wrapped =
-        timedOut && error instanceof DOMException && error.name === 'AbortError'
-          ? new TimeoutError()
-          : error;
+      // Supabase may wrap an aborted fetch in a PostgREST error object.
+      const wrapped = attemptController.signal.aborted ? new TimeoutError() : error;
 
       lastError = wrapped;
 

@@ -37,6 +37,7 @@ export function SurveyC() {
 
   return (
     <SurveyScaleMulti
+      onNewVisit={() => setAcknowledged(false)}
       pageBackground="#eef2f6"
       cardBackground="#fff"
       cardBorder="#767676"

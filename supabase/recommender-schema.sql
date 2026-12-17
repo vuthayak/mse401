@@ -1,11 +1,10 @@
--- Alternative Item Recommender — Milestone 1: catalog, inventory, pgvector.
+-- Store catalog and inventory for the fitting room and recommendations.
 -- Run this in Supabase → SQL Editor before recommender-seed.sql and
 -- recommender-rpc.sql.
 --
 -- Survey response tables (survey_a/b/c_responses) are untouched; this file only
--- adds the store catalog the recommender queries.
-
-create extension if not exists vector with schema extensions;
+-- adds the store catalog the recommender queries. Existing installations can
+-- rerun this without removing any previously installed extensions or data.
 
 -- ---------------------------------------------------------------------------
 -- Reference tables
@@ -17,19 +16,15 @@ create table if not exists public.stores (
   city text
 );
 
--- material_id drives the Stage 1 "fabric rated <= 2" NOT IN filter.
 create table if not exists public.materials (
   material_id text primary key,
   label text not null,
   -- natural | synthetic | blend — lets the fabric swap prefer a real pivot
   -- (e.g. polyester -> organic cotton) rather than another synthetic.
   family text not null check (family in ('natural', 'synthetic', 'blend')),
-  -- Qualitative hand-feel used in the LLM prompt and heuristic fallback.
   hand_feel text not null
 );
 
--- color_id drives the Stage 1 "colour rated <= 2" exclusion + alternate
--- colourway lookup on the identical style.
 create table if not exists public.colors (
   color_id text primary key,
   label text not null,
@@ -47,9 +42,7 @@ create table if not exists public.styles (
   brand text not null,
   apparel_type text not null,
   design_type text not null,
-  -- Coarse substitution bucket. The alternatives-only framework never swaps a
-  -- jacket for a pair of shorts, so Stage 1 keeps candidates inside this group
-  -- until it has to relax.
+  -- Alternatives always stay within the same group.
   category_group text not null check (category_group in ('outerwear', 'tops', 'bottoms', 'shorts')),
   material_id text not null references public.materials (material_id),
   fit_profile text not null,
@@ -82,14 +75,6 @@ create table if not exists public.store_inventory (
   primary key (store_id, variation_id)
 );
 
-create table if not exists public.item_embeddings (
-  variation_id text primary key references public.sku_variations (variation_id) on delete cascade,
-  -- Gemini embedding output dimensionality (gemini-embedding-001 pinned to 768).
-  embedding extensions.vector(768) not null,
-  content text not null,
-  updated_at timestamptz not null default now()
-);
-
 -- ---------------------------------------------------------------------------
 -- Indexes
 -- ---------------------------------------------------------------------------
@@ -106,12 +91,6 @@ create index if not exists sku_variations_price_idx
 create index if not exists store_inventory_in_stock_idx
   on public.store_inventory (store_id, variation_id)
   where quantity > 0;
-
--- HNSW gives approximate-nearest-neighbour lookup in single-digit ms inside
--- Postgres, per the spec's indexing approach.
-create index if not exists item_embeddings_hnsw_idx
-  on public.item_embeddings
-  using hnsw (embedding extensions.vector_cosine_ops);
 
 -- ---------------------------------------------------------------------------
 -- Denormalized read view (used by the RPCs and the insights dashboard)
@@ -161,7 +140,6 @@ alter table public.colors enable row level security;
 alter table public.styles enable row level security;
 alter table public.sku_variations enable row level security;
 alter table public.store_inventory enable row level security;
-alter table public.item_embeddings enable row level security;
 
 grant usage on schema public to anon;
 grant select on table public.stores to anon;
@@ -195,5 +173,3 @@ create policy "anon_read_sku_variations" on public.sku_variations
 drop policy if exists "anon_read_store_inventory" on public.store_inventory;
 create policy "anon_read_store_inventory" on public.store_inventory
   as permissive for select to anon using (true);
-
--- item_embeddings stays service-role only: no anon grant, no anon policy.

@@ -1,235 +1,141 @@
--- Alternative Item Recommender — Stage 1 rule engine + pgvector search.
--- Run after recommender-schema.sql and recommender-seed.sql.
+-- Run after recommender-schema.sql. On an existing installation with the
+-- catalog and anon read policies already in place, only this file is needed.
+-- Rerunning the seed would overwrite current inventory.
+-- Keep the old RPCs available until the frontend has switched over.
 
--- ---------------------------------------------------------------------------
--- Resolve the garment a shopper carried into the fitting room.
--- ---------------------------------------------------------------------------
--- survey_c_responses.selected_item stores a survey item id; the try-on is the
--- default (mid) size of the style carrying that id.
-
-create or replace function public.get_try_on_variation(p_survey_item_id text)
-returns setof public.catalog_variations
+create or replace function public.recommend_items(
+  p_variation_id text,
+  p_fabric integer,
+  p_fit integer,
+  p_colour integer,
+  p_price integer,
+  p_limit integer default 3,
+  p_store_id text default 'kw-flagship'
+)
+returns jsonb
 language sql
 stable
-security definer
-set search_path = public, extensions
+security invoker
+set search_path = ''
 as $$
-  select *
-  from public.catalog_variations
-  where survey_item_id = p_survey_item_id
-    and is_default
-  limit 1;
-$$;
-
--- ---------------------------------------------------------------------------
--- Stage 1: deterministic heuristic filter
--- ---------------------------------------------------------------------------
--- Maps the 4-dimension Likert vector onto hard SQL boundaries:
---
---   fit    <= 2 (too loose)  -> target size_order - 1
---   fit    >= 4 (too tight)  -> target size_order + 1
---   fabric <= 2              -> different material_id
---   colour <= 2              -> different color_id
---   price  <= 2              -> unit_price <= 0.75 * current
---
--- Availability (quantity > 0 at the shopper's store) is always enforced, so no
--- out-of-stock garment can ever surface.
---
--- p_relax_level lets the caller widen the net when strict filtering starves the
--- pool:
---   0 - category group + fabric + colour + price
---   1 - category group + price
---   2 - availability only
---
--- Exactly one variation is returned per style: the in-stock size closest to the
--- shopper's target size. Without this the same garment would occupy every slot
--- in the result as three different sizes.
-
-create or replace function public.stage1_candidates(
-  p_store_id text,
-  p_current_variation_id text,
-  p_fabric smallint,
-  p_fit smallint,
-  p_colour smallint,
-  p_price smallint,
-  p_relax_level integer default 0,
-  p_limit integer default 40
-)
-returns table (
-  variation_id text,
-  style_id text,
-  sku_code text,
-  title text,
-  brand text,
-  apparel_type text,
-  design_type text,
-  category_group text,
-  fit_profile text,
-  description text,
-  size text,
-  size_order smallint,
-  unit_price numeric,
-  image_path text,
-  material_id text,
-  material_label text,
-  material_family text,
-  hand_feel text,
-  color_id text,
-  color_label text,
-  color_family text,
-  quantity integer,
-  matched_rules text[],
-  rule_score integer
-)
-language sql
-stable
-security definer
-set search_path = public, extensions
-as $$
-  with current_item as (
-    select * from public.catalog_variations where variation_id = p_current_variation_id
+  -- Keep catalog reads subject to the caller's RLS policies. Use an explicit
+  -- list of public fields so future catalog columns cannot leak into the API.
+  with catalog as not materialized (
+    select v.*,
+      array_position(array['slim', 'regular', 'relaxed', 'baggy'], v.fit_profile) as cut,
+      jsonb_build_object(
+        'item_id', v.variation_id, 'style_id', v.style_id,
+        'title', v.title, 'brand', v.brand, 'size', v.size,
+        'color_label', v.color_label, 'material_label', v.material_label,
+        'apparel_type', v.apparel_type, 'price', v.unit_price, 'image_path', v.image_path
+      ) as item
+    from public.catalog_variations v
   ),
-  flags as (
-    select
-      p_fabric <= 2 as fabric_bad,
-      p_colour <= 2 as colour_bad,
-      p_price <= 2 as price_bad,
-      (p_fit <= 2 or p_fit >= 4) as fit_bad,
-      case when p_fit <= 2 then -1 when p_fit >= 4 then 1 else 0 end as size_delta
+  tried as (
+    select c.*,
+      coalesce(p_fabric, 3) <= 2 as change_fabric,
+      coalesce(p_colour, 3) <= 2 as change_colour,
+      coalesce(p_price, 3) <= 2 as lower_price,
+      case when p_fit <= 2 then -1 when p_fit >= 4 then 1 else 0 end as step
+    from catalog c
+    where c.variation_id = p_variation_id
+      and coalesce(p_fabric, 3) between 1 and 5
+      and coalesce(p_fit, 3) between 1 and 5
+      and coalesce(p_colour, 3) between 1 and 5
+      and coalesce(p_price, 3) between 1 and 5
   ),
-  pool as (
-    select cv.*, si.quantity
-    from public.catalog_variations cv
-    join public.store_inventory si
-      on si.variation_id = cv.variation_id
-     and si.store_id = p_store_id
-    cross join current_item ci
-    cross join flags f
-    where si.quantity > 0
-      and cv.variation_id <> ci.variation_id
-      and (p_relax_level >= 2 or cv.category_group = ci.category_group)
-      and (p_relax_level >= 1 or not f.fabric_bad or cv.material_id <> ci.material_id)
-      and (p_relax_level >= 1 or not f.colour_bad or cv.color_id <> ci.color_id)
-      and (p_relax_level >= 2 or not f.price_bad or cv.unit_price <= 0.75 * ci.unit_price)
+  ranked as (
+    select v.*, i.quantity,
+      -- Use a different cut in the same size only if the requested size step
+      -- is unavailable. Prefer savings of at least 25% when price is a concern.
+      -- If the best tier has a matching garment type, don't pad the list
+      -- with other types (e.g. jackets when looking for another hoodie).
+      dense_rank() over (order by
+        (v.size_order = t.size_order + t.step) desc,
+        (not t.lower_price or v.unit_price <= 0.75 * t.unit_price) desc,
+        (v.apparel_type = t.apparel_type) desc
+      ) as tier,
+      -- Resolve ties deterministically, including when one style has several
+      -- colours. Give explicit likes more weight than neutral attributes.
+      row_number() over (order by
+        (v.style_id = t.style_id) desc,
+        (v.style_id = t.style_id and v.color_id = t.color_id) desc,
+        ((coalesce(p_fabric, 3) >= 4 and v.material_id = t.material_id)::int
+          + (coalesce(p_colour, 3) >= 4 and v.color_id = t.color_id)::int
+          + (coalesce(p_price, 3) >= 4 and v.unit_price <= t.unit_price)::int) desc,
+        (v.design_type = t.design_type) desc,
+        (v.fit_profile = t.fit_profile) desc,
+        ((v.material_family <> t.material_family) = t.change_fabric) desc,
+        ((v.color_family <> t.color_family) = t.change_colour) desc,
+        (v.material_id = t.material_id) desc,
+        (v.color_id = t.color_id) desc,
+        case when t.lower_price then v.unit_price else abs(v.unit_price - t.unit_price) end,
+        v.variation_id
+      ) as priority
+    from tried t
+    join catalog v on v.category_group = t.category_group
+    join public.store_inventory i on i.variation_id = v.variation_id
+    where i.store_id = p_store_id and i.quantity > 0
+      and v.variation_id <> t.variation_id
+      and (not t.change_fabric or v.material_id <> t.material_id)
+      and (not t.change_colour or v.color_id <> t.color_id)
+      and (not t.lower_price or v.unit_price < t.unit_price)
+      and (
+        (t.step <> 0 and v.size_order = t.size_order + t.step)
+        or (v.size = t.size and v.size_order = t.size_order
+            and (t.step = 0 or (v.cut - t.cut) * t.step > 0))
+      )
   ),
-  -- One row per style, so a single garment cannot occupy every result slot as
-  -- three different sizes. Alternate colourways are only allowed to compete
-  -- separately when the shopper actually rejected the colour, which is the one
-  -- case where "same shirt, different colour" is the answer rather than noise.
-  best_size as (
-    select distinct on (
-      p.style_id,
-      case when f.colour_bad then p.color_id else '' end
-    ) p.*
-    from pool p
-    cross join current_item ci
-    cross join flags f
-    order by
-      p.style_id,
-      case when f.colour_bad then p.color_id else '' end,
-      abs(p.size_order - (ci.size_order + f.size_delta)),
-      p.unit_price,
-      p.variation_id
+  styles as (
+    select distinct on (style_id) *
+    from ranked where tier = 1
+    order by style_id, priority
   ),
-  annotated as (
-    select
-      b.*,
-      array_remove(array[
-        case when b.style_id = ci.style_id and b.color_id = ci.color_id
-             then 'size_swap' end,
-        case when b.style_id = ci.style_id and b.color_id <> ci.color_id
-             then 'alt_colourway' end,
-        case when f.fit_bad and b.size_order = ci.size_order + f.size_delta
-             then 'size_adjusted' end,
-        case when f.fabric_bad and b.material_family <> ci.material_family
-             then 'fabric_pivot' end,
-        case when f.fabric_bad and b.material_id <> ci.material_id
-                  and b.material_family = ci.material_family
-             then 'fabric_change' end,
-        case when f.colour_bad and b.color_family <> ci.color_family
-             then 'colour_change' end,
-        case when f.price_bad and b.unit_price <= 0.75 * ci.unit_price
-             then 'budget' end,
-        case when b.category_group = ci.category_group
-             then 'same_category' end
-      ], null) as matched_rules
-    from best_size b
-    cross join current_item ci
-    cross join flags f
+  picks as (
+    select * from styles order by priority
+    limit greatest(1, least(coalesce(p_limit, 3), 3))
   )
-  select
-    a.variation_id,
-    a.style_id,
-    a.sku_code,
-    a.title,
-    a.brand,
-    a.apparel_type,
-    a.design_type,
-    a.category_group,
-    a.fit_profile,
-    a.description,
-    a.size,
-    a.size_order,
-    a.unit_price,
-    a.image_path,
-    a.material_id,
-    a.material_label,
-    a.material_family,
-    a.hand_feel,
-    a.color_id,
-    a.color_label,
-    a.color_family,
-    a.quantity,
-    a.matched_rules,
-    (
-      (case when 'size_swap'     = any (a.matched_rules) then 45 else 0 end) +
-      (case when 'alt_colourway' = any (a.matched_rules) then 35 else 0 end) +
-      (case when 'fabric_pivot'  = any (a.matched_rules) then 30 else 0 end) +
-      (case when 'same_category' = any (a.matched_rules) then 25 else 0 end) +
-      (case when 'budget'        = any (a.matched_rules) then 20 else 0 end) +
-      (case when 'size_adjusted' = any (a.matched_rules) then 15 else 0 end) +
-      (case when 'fabric_change' = any (a.matched_rules) then 15 else 0 end) +
-      (case when 'colour_change' = any (a.matched_rules) then 15 else 0 end)
-    )::integer as rule_score
-  from annotated a
-  order by rule_score desc, a.unit_price asc, a.variation_id asc
-  limit p_limit;
+  -- No tried row means SQL NULL. A known item without a suitable alternative
+  -- still has a summary and an empty array.
+  select jsonb_build_object(
+    'current_item', t.item,
+    'strategy', 'heuristic',
+    'recommendations', coalesce((
+      select jsonb_agg(v.item || jsonb_build_object(
+        'in_stock', v.quantity,
+        'matched_rules', array_remove(array[
+          'same_category',
+          case when v.style_id = t.style_id and v.color_id = t.color_id then 'size_swap'
+               when v.style_id = t.style_id then 'alt_colourway' end,
+          case when v.size_order <> t.size_order then 'size_adjusted'
+               when t.step <> 0 then 'cut_adjusted' end,
+          case when t.change_fabric and v.material_family <> t.material_family then 'fabric_pivot'
+               when t.change_fabric then 'fabric_change' end,
+          case when t.change_colour then 'colour_change' end,
+          case when t.lower_price and v.unit_price <= 0.75 * t.unit_price then 'budget'
+               when t.lower_price then 'lower_price' end
+        ], null),
+        'reasons', array_remove(array[
+          case when v.size_order < t.size_order then 'One size down from ' || t.size || '.'
+               when v.size_order > t.size_order then 'One size up from ' || t.size || '.'
+               when t.step < 0 then 'A slimmer cut in the same size.'
+               when t.step > 0 then 'A roomier cut in the same size.' end,
+          case when t.lower_price then '$' || (t.unit_price - v.unit_price) || ' less.' end,
+          case when t.change_fabric then v.material_label || ' instead of ' || lower(t.material_label) || '.' end,
+          case when v.style_id = t.style_id and v.color_id <> t.color_id
+                 then 'Same style in ' || lower(v.color_label) || '.'
+               when t.change_colour then v.color_label || ' instead of ' || lower(t.color_label) || '.'
+               when not t.change_fabric and not t.lower_price and t.step = 0
+                 then v.material_label || ' with a ' || v.fit_profile || ' fit.' end
+        ], null)
+      ) order by v.priority)
+      from picks v
+    ), '[]'::jsonb)
+  )
+  from tried t;
 $$;
 
--- ---------------------------------------------------------------------------
--- Stage 2 support: HNSW cosine similarity over a Stage 1 candidate pool
--- ---------------------------------------------------------------------------
-
-create or replace function public.search_similar_variations(
-  p_query_embedding extensions.vector(768),
-  p_candidate_ids text[],
-  p_match_count integer default 10
-)
-returns table (
-  variation_id text,
-  similarity double precision
-)
-language sql
-stable
-security definer
-set search_path = public, extensions
-as $$
-  select
-    e.variation_id,
-    1 - (e.embedding <=> p_query_embedding) as similarity
-  from public.item_embeddings e
-  where e.variation_id = any (p_candidate_ids)
-  order by e.embedding <=> p_query_embedding
-  limit p_match_count;
-$$;
-
--- ---------------------------------------------------------------------------
--- Grants
--- ---------------------------------------------------------------------------
--- The catalog lookups are safe for the tablet client to call directly; the
--- embedding search is reserved for the API's service role.
-
-grant execute on function public.get_try_on_variation(text) to anon, authenticated, service_role;
-grant execute on function public.stage1_candidates(text, text, smallint, smallint, smallint, smallint, integer, integer) to anon, authenticated, service_role;
-grant execute on function public.search_similar_variations(extensions.vector, text[], integer) to service_role;
-revoke execute on function public.search_similar_variations(extensions.vector, text[], integer) from anon, authenticated;
+revoke execute on function public.recommend_items(text, integer, integer, integer, integer, integer, text)
+  from public, authenticated;
+grant execute on function public.recommend_items(text, integer, integer, integer, integer, integer, text)
+  to anon;

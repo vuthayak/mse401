@@ -257,7 +257,7 @@ on conflict (variation_id) do update
 -- Local store inventory
 -- ---------------------------------------------------------------------------
 -- Deterministic pseudo-random depth, with a handful of deliberate stock-outs so
--- the Stage 1 availability filter has something to exclude.
+-- the availability filter has something to exclude.
 
 insert into public.store_inventory (store_id, variation_id, quantity)
 select

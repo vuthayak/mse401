@@ -1,5 +1,5 @@
 import type { CartItem } from '../lib/carts';
-import { catalogImageUrl } from '../lib/recommendItem';
+import { catalogImageUrl } from '../lib/catalogImage';
 
 export type IntentDecision = 'YES' | 'NO';
 

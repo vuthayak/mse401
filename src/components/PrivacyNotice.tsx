@@ -18,26 +18,25 @@ export function PrivacyNotice({ onAcknowledge }: PrivacyNoticeProps) {
         Before you start
       </h2>
       <p style={styles.body}>
-        This fitting-room survey collects <strong>no personal information</strong>
-        — no name, email, demographics, free text, or photos. We only record:
+        We don’t ask for your name, email, demographics, comments or photos.
+        We record the following details about your visit.
       </p>
       <ul style={styles.list}>
         <li>Which garment you tried on</li>
         <li>Four ratings (fabric, fit, colour, price)</li>
         <li>Whether you plan to purchase or want alternatives</li>
         <li>
-          A temporary anonymous session ID (cleared from stored rows after 24
-          hours)
+          Your room, the time and a temporary visit ID. The first cleanup after
+          24 hours removes the ID from your answers.
         </li>
       </ul>
       <p style={styles.body}>
-        Purpose: product feedback for retailers. If you ask for recommendations,
-        your ratings (not your identity) may be processed by our recommender
-        hosted on Render and, when enabled, Google Gemini in the United States.
+        Your answers help the store understand which products work for shoppers.
+        To suggest alternatives, we compare your ratings with items in stock.
+        If you request an item, staff see the garment, size and room number.
       </p>
       <p style={styles.fine}>
-        Because answers are anonymous, individual access or deletion requests
-        cannot be fulfilled. Full detail for operators is in{' '}
+        We can’t reliably match answers to a person. Full details for operators are in{' '}
         <code>PRIVACY.md</code>.
       </p>
       <label style={styles.checkLabel}>

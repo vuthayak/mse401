@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCart, makeCartItem, makeRequest } from '../../test/fixtures';
@@ -163,7 +163,7 @@ describe('FR-06 (Built) - manual end session and idle timeout', () => {
     await user.click(screen.getByRole('button', { name: 'Clear room' }));
 
     await waitFor(() => {
-      expect(clearRoomCart).toHaveBeenCalledWith(2);
+      expect(clearRoomCart).toHaveBeenCalledWith(cart.id);
     });
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(
@@ -376,6 +376,33 @@ describe('NFR-04 (Built) - WCAG 2.1 AA interactive affordances', () => {
 });
 
 describe('NFR-07 (Almost complete) - preserve data through brief interruptions', () => {
+  it('lets slow queue reads finish and coalesces any missed events into one refresh', async () => {
+    let resolveRead!: (value: unknown) => void;
+    fetchRoomRequests.mockReturnValueOnce(new Promise(resolve => { resolveRead = resolve; }));
+    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+    const { onChange } = subscribeToRequests.mock.calls[0][0];
+    const firstSignal = fetchRoomRequests.mock.calls[0][1];
+    onChange();
+    onChange();
+    expect(firstSignal.aborted).toBe(false);
+    expect(fetchRoomRequests).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveRead({ status: 'ok', requests: [] }); });
+    expect(fetchRoomRequests).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('No open requests')).toBeInTheDocument();
+  });
+
+  it('does not declare rooms clear without a configured database', async () => {
+    fetchRoomRequests.mockResolvedValue({ status: 'unavailable', reason: 'not_configured' });
+    fetchRoomCarts.mockResolvedValue({ status: 'unavailable', reason: 'not_configured' });
+    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+
+    expect(screen.queryByText(/no open requests|no active carts/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Supabase is not configured/i)).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByText(/connecting|no open requests|no active carts/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /check in/i })).toBeDisabled();
+  });
+
   it('shows Retry on request load errors and recovers', async () => {
     const user = userEvent.setup();
     fetchRoomRequests

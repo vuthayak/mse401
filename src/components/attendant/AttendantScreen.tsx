@@ -10,6 +10,7 @@ import {
   type RequestStatus,
 } from '../../lib/attendantQueue';
 import {
+  cartExpiresInMs,
   clearRoomCart,
   fetchRoomCarts,
   subscribeToCarts,
@@ -52,6 +53,37 @@ function haptic(reducedMotion: boolean) {
   }
 }
 
+// Realtime events and the four-second fallback can outpace a slow connection.
+// Finish a pending read, then catch up once. Explicit actions can invalidate it.
+function useRefresh(read: (signal: AbortSignal) => Promise<void>) {
+  const current = useRef(read);
+  const active = useRef<AbortController | null>(null);
+  const queued = useRef(false);
+  useEffect(() => { current.current = read; }, [read]);
+  useEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, []);
+
+  return useCallback(async (invalidate = false) => {
+    if (active.current && !invalidate) {
+      queued.current = true;
+      return;
+    }
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    try {
+      do {
+        queued.current = false;
+        await current.current(controller.signal);
+      } while (!controller.signal.aborted && queued.current);
+    } finally {
+      if (active.current === controller) active.current = null;
+    }
+  }, []);
+}
+
 export function AttendantScreen() {
   const reducedMotion = usePrefersReducedMotion();
   const [requests, setRequests] = useState<AttendantRequest[]>([]);
@@ -61,6 +93,8 @@ export function AttendantScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cartLoadError, setCartLoadError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [cartsLoaded, setCartsLoaded] = useState(false);
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
   const [connection, setConnection] = useState<ConnectionMode>('connecting');
   const [roomFilter, setRoomFilter] = useState<RoomFilter>('all');
   const [now, setNow] = useState(() => Date.now());
@@ -73,36 +107,24 @@ export function AttendantScreen() {
   const [exitDirs, setExitDirs] = useState<Record<string, ExitDirection>>({});
   const [enterDirs, setEnterDirs] = useState<Record<string, ExitDirection>>({});
   const [announce, setAnnounce] = useState('');
-  const knownIds = useRef<Set<string>>(new Set());
-  const initialLoad = useRef(true);
-  const abortRef = useRef<AbortController | null>(null);
-  const cartsAbortRef = useRef<AbortController | null>(null);
-  const dwellAbortRef = useRef<AbortController | null>(null);
+  const knownIds = useRef<Set<string> | null>(null);
 
-  const loadDwellStats = useCallback(async () => {
-    dwellAbortRef.current?.abort();
-    const controller = new AbortController();
-    dwellAbortRef.current = controller;
-
-    const outcome = await fetchDwellStats('kw-flagship', controller.signal);
-    if (controller.signal.aborted) return;
+  const loadDwellStats = useRefresh(async (signal) => {
+    const outcome = await fetchDwellStats('kw-flagship', signal);
+    if (signal.aborted) return;
 
     // Dwell stats are best-effort — never block carts on failure.
     if (outcome.status === 'ok') {
       setDwellIndex(outcome.index);
     }
-  }, []);
+  });
 
-  const loadCarts = useCallback(async () => {
-    cartsAbortRef.current?.abort();
-    const controller = new AbortController();
-    cartsAbortRef.current = controller;
-
-    const outcome = await fetchRoomCarts('kw-flagship', controller.signal);
-    if (controller.signal.aborted) return;
+  const loadCarts = useRefresh(async (signal) => {
+    const outcome = await fetchRoomCarts('kw-flagship', signal);
+    if (signal.aborted) return;
 
     if (outcome.status === 'unavailable') {
-      setCarts([]);
+      setUnavailable(true);
       setCartLoadError(null);
       return;
     }
@@ -112,16 +134,13 @@ export function AttendantScreen() {
     }
 
     setCartLoadError(null);
+    setCartsLoaded(true);
     setCarts(outcome.carts);
-  }, []);
+  });
 
-  const refresh = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const outcome = await fetchRoomRequests('kw-flagship', controller.signal);
-    if (controller.signal.aborted) return;
+  const refresh = useRefresh(async (signal) => {
+    const outcome = await fetchRoomRequests('kw-flagship', signal);
+    if (signal.aborted) return;
 
     if (outcome.status === 'unavailable') {
       setUnavailable(true);
@@ -133,13 +152,13 @@ export function AttendantScreen() {
       return;
     }
 
-    setUnavailable(false);
     setLoadError(null);
 
     const next = outcome.requests;
-    if (!initialLoad.current) {
+    const previousIds = knownIds.current;
+    if (previousIds) {
       const arrivals = next.filter(
-        (r) => r.status === 'pending' && !knownIds.current.has(r.id),
+        (r) => r.status === 'pending' && !previousIds.has(r.id),
       );
       if (arrivals.length > 0) {
         const first = arrivals[0];
@@ -155,18 +174,16 @@ export function AttendantScreen() {
     }
 
     knownIds.current = new Set(next.map((r) => r.id));
-    initialLoad.current = false;
+    setRequestsLoaded(true);
     setRequests(next);
-  }, []);
+  });
 
   useEffect(() => {
     document.title = 'Fitting Room Attendant';
   }, []);
 
   useEffect(() => {
-    void refresh();
     void loadCarts();
-    void loadDwellStats();
     const requestsHandle = subscribeToRequests({
       onChange: () => {
         void refresh();
@@ -174,10 +191,7 @@ export function AttendantScreen() {
       onConnectionChange: setConnection,
     });
     const cartsHandle = subscribeToCarts({
-      onChange: () => {
-        void loadCarts();
-        void loadDwellStats();
-      },
+      onChange: () => void loadCarts(),
       onConnectionChange: () => {
         // Connection badge stays on the requests subscription.
       },
@@ -185,16 +199,28 @@ export function AttendantScreen() {
     return () => {
       requestsHandle.unsubscribe();
       cartsHandle.unsubscribe();
-      abortRef.current?.abort();
-      cartsAbortRef.current?.abort();
-      dwellAbortRef.current?.abort();
     };
-  }, [refresh, loadCarts, loadDwellStats]);
+  }, [refresh, loadCarts]);
+
+  // Dropped visits affect both the open queue and completed dwell statistics.
+  const visitIds = carts.map((cart) => cart.id).join(',');
+  useEffect(() => {
+    void loadDwellStats();
+    void refresh(true);
+  }, [visitIds, loadDwellStats, refresh]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), TICK_MS);
     return () => window.clearInterval(id);
   }, []);
+
+  // Idle expiry is performed on read, including when no kiosk is connected.
+  useEffect(() => {
+    if (!carts.length) return;
+    const next = Math.min(...carts.map((cart) => cartExpiresInMs(cart.lastActivityAt)));
+    const timer = setTimeout(() => void loadCarts(), Math.max(4_000, next + 100));
+    return () => clearTimeout(timer);
+  }, [carts, loadCarts]);
 
   const pending = useMemo(
     () => requests.filter((r) => r.status === 'pending'),
@@ -297,9 +323,9 @@ export function AttendantScreen() {
         return next;
       });
 
-      if (outcome.status === 'error') {
+      if (outcome.status !== 'saved') {
         applyOptimistic(id, previous);
-        setErrors((prev) => ({ ...prev, [id]: outcome.message }));
+        setErrors((prev) => ({ ...prev, [id]: outcome.status === 'error' ? outcome.message : 'Could not update request.' }));
         setAnnounce(`Could not update ${request.title}. Try again.`);
         haptic(reducedMotion);
         return;
@@ -324,17 +350,17 @@ export function AttendantScreen() {
 
   const handleClearRoom = useCallback(
     async (room: number) => {
-      const previous = carts;
+      const visit = carts.find((c) => c.fittingRoom === room);
+      if (!visit) return;
       setClearingRooms((prev) => ({ ...prev, [room]: true }));
       setClearErrors((prev) => {
         const next = { ...prev };
         delete next[room];
         return next;
       });
-      setCarts((prev) => prev.filter((c) => c.fittingRoom !== room));
       haptic(reducedMotion);
 
-      const outcome = await clearRoomCart(room);
+      const outcome = await clearRoomCart(visit.id);
       setClearingRooms((prev) => {
         const next = { ...prev };
         delete next[room];
@@ -342,14 +368,12 @@ export function AttendantScreen() {
       });
 
       if (outcome.status === 'error') {
-        setCarts(previous);
         setClearErrors((prev) => ({ ...prev, [room]: outcome.message }));
         setAnnounce(`Could not clear room ${room}. Try again.`);
         haptic(reducedMotion);
         return;
       }
       if (outcome.status === 'skipped') {
-        setCarts(previous);
         setClearErrors((prev) => ({
           ...prev,
           [room]: 'Could not clear room — Supabase is not configured.',
@@ -357,13 +381,23 @@ export function AttendantScreen() {
         return;
       }
 
+      setCarts((prev) => prev.filter((c) => c.id !== visit.id));
       setAnnounce(`Cleared cart for fitting room ${room}.`);
-      void loadCarts();
+      void loadCarts(true);
     },
     [carts, loadCarts, reducedMotion],
   );
 
   const pendingCount = pending.length;
+  const queueReady = requestsLoaded && !loadError && !unavailable;
+  const cartsReady = cartsLoaded && !cartLoadError && !unavailable;
+  const queueSummary = unavailable || loadError
+    ? 'Queue unavailable'
+    : !requestsLoaded
+      ? 'Loading requests…'
+      : pendingCount === 0
+        ? 'No open requests'
+        : `${pendingCount} open request${pendingCount === 1 ? '' : 's'}`;
 
   return (
     <MotionConfig reducedMotion={reducedMotion ? 'always' : 'user'}>
@@ -385,20 +419,18 @@ export function AttendantScreen() {
             <div>
               <p className="attendant-eyebrow">KW Flagship</p>
               <h1 className="attendant-title">Fitting Room Attendant</h1>
-              <p className="attendant-subtitle">
-                {pendingCount === 0
-                  ? 'No open requests'
-                  : `${pendingCount} open request${pendingCount === 1 ? '' : 's'}`}
-              </p>
+              <p className="attendant-subtitle">{queueSummary}</p>
             </div>
             <div className="attendant-header-actions">
-              <span
-                className={`attendant-connection attendant-connection--${connection}`}
-                title={connectionLabel(connection)}
-              >
-                <span className="attendant-connection-dot" aria-hidden="true" />
-                {connectionLabel(connection)}
-              </span>
+              {!unavailable && (
+                <span
+                  className={`attendant-connection attendant-connection--${connection}`}
+                  title={connectionLabel(connection)}
+                >
+                  <span className="attendant-connection-dot" aria-hidden="true" />
+                  {connectionLabel(connection)}
+                </span>
+              )}
               <Link to="/" className="attendant-back">
                 ← Home
               </Link>
@@ -407,23 +439,24 @@ export function AttendantScreen() {
         </header>
 
         <main id="main-content" className="attendant-main" tabIndex={-1}>
-          <RoomStrip
-            counts={roomCounts}
-            cartCounts={cartCounts}
-            occupiedRooms={occupiedRooms}
-            selected={roomFilter}
-            onSelect={setRoomFilter}
-            reducedMotion={reducedMotion}
-          />
+          {queueReady && cartsReady && (
+            <RoomStrip
+              counts={roomCounts}
+              cartCounts={cartCounts}
+              occupiedRooms={occupiedRooms}
+              selected={roomFilter}
+              onSelect={setRoomFilter}
+              reducedMotion={reducedMotion}
+            />
+          )}
 
           <CheckInPanel
             defaultRoom={checkInDefaultRoom}
             onAssigned={() => {
               setAnnounce('Cart assigned to fitting room.');
-              void loadCarts();
-              void loadDwellStats();
+              void loadCarts(true);
             }}
-            disabled={unavailable}
+            disabled={!cartsReady}
           />
 
           {unavailable && (
@@ -461,7 +494,7 @@ export function AttendantScreen() {
 
           <section className="attendant-carts" aria-label="Room carts">
             <h2 className="attendant-section-title">Room carts</h2>
-            {visibleCarts.length === 0 ? (
+            {visibleCarts.length === 0 ? cartsReady && (
               <p className="attendant-empty">
                 No active carts
                 {roomFilter === 'all'
@@ -491,11 +524,11 @@ export function AttendantScreen() {
             className="attendant-queue"
             aria-label="Open fitting-room requests"
           >
-            {visiblePending.length === 0 ? (
+            {visiblePending.length === 0 ? queueReady && (
               <p className="attendant-empty">
                 No open requests
                 {roomFilter === 'all'
-                  ? ' — all rooms are clear.'
+                  ? ' across all rooms.'
                   : ` in room ${roomFilter}.`}
               </p>
             ) : (

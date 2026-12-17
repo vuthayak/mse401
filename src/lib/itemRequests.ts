@@ -1,5 +1,5 @@
 import type { PersistOutcome } from './persistSurvey';
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase } from './supabase';
 import { errorMessage, isOnline, OfflineError, withRetry } from './withRetry';
 
 export type ItemRequestKind = 'size_swap' | 'recommendation';
@@ -22,14 +22,6 @@ export interface ItemRequestRecord {
 export async function persistItemRequest(
   record: ItemRequestRecord,
 ): Promise<PersistOutcome> {
-  if (import.meta.env.DEV) {
-    console.log('item_request', record);
-  }
-
-  if (!isSupabaseConfigured()) {
-    return { status: 'skipped', reason: 'not_configured' };
-  }
-
   const supabase = getSupabase();
   if (!supabase) {
     return { status: 'skipped', reason: 'not_configured' };

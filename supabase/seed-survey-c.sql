@@ -1,28 +1,7 @@
--- Synthetic seed data for survey_c_responses (64 rows).
--- Run in Supabase → SQL Editor AFTER survey_c_responses exists
--- (schema.sql or add-survey-c-table.sql).
---
--- Distribution notes:
---   • ~12–13 responses per item across all 5 catalog products
---   • Ratings biased per item (see ITEM_PROFILES / product character)
---   • Intent correlated with average rating (higher → more YES)
---   • created_at spread over the prior ~18 days
---
--- To re-seed cleanly, uncomment the DELETE below (removes ALL rows,
--- including any real sessions collected so far).
---
--- delete from public.survey_c_responses;
-
-insert into public.survey_c_responses (
-  session_token,
-  selected_item,
-  fabric,
-  fit,
-  colour,
-  price,
-  intent,
-  created_at
-) values
+-- Optional demo data. Stable IDs allow reseeding without touching real responses.
+-- Keep the original time intervals and move the latest response to today.
+with samples (id, selected_item, fabric, fit, colour, price, intent, sample_time) as (
+  values
   ('0c8fc34f-6c45-4dd1-81ab-c3388955a518', 'waterloo-hoodie', 5, 4, 2, 3, 'YES', '2026-07-08T09:15:45.000Z'),
   ('918cdc0c-60cf-4f2e-88e3-6c6ccec2d65d', 'nike-windbreaker', 2, 3, 5, 3, 'YES', '2026-07-08T09:53:55.000Z'),
   ('ca3e1503-81a2-4416-b0ba-9aebd951c3ad', 'adidas-track-jacket', 4, 4, 3, 3, 'NO', '2026-07-08T10:05:24.000Z'),
@@ -86,4 +65,10 @@ insert into public.survey_c_responses (
   ('9f380568-2cd7-43f7-b1cc-a44c62214213', 'adidas-track-jacket', 5, 3, 3, 4, 'NO', '2026-07-25T08:29:27.000Z'),
   ('a9e1b48f-009e-4fd4-a475-392a8ee8216a', 'adidas-track-jacket', 4, 4, 4, 3, 'YES', '2026-07-25T10:58:22.000Z'),
   ('0ebaa1f5-188e-457b-a58d-e56827cfa2eb', 'waterloo-hoodie', 4, 4, 2, 4, 'NO', '2026-07-25T21:00:30.000Z'),
-  ('40885861-3e11-4d5d-a7bf-e2a8a7fb1c82', 'adidas-track-jacket', 4, 3, 4, 2, 'NO', '2026-07-25T21:02:26.000Z');
+  ('40885861-3e11-4d5d-a7bf-e2a8a7fb1c82', 'adidas-track-jacket', 4, 3, 4, 2, 'NO', '2026-07-25T21:02:26.000Z')
+)
+insert into public.survey_c_responses (id, session_token, selected_item, fabric, fit, colour, price, intent, created_at)
+select id::uuid, null, selected_item, fabric, fit, colour, price, intent,
+       now() - (max(sample_time::timestamptz) over () - sample_time::timestamptz)
+from samples
+on conflict (id) do update set created_at = excluded.created_at;

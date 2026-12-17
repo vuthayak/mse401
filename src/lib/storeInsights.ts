@@ -4,7 +4,6 @@ import {
   catalogHref,
   entriesAtLevel,
   leafItemIds,
-  priceForItem,
   type CatalogEntry,
   type CatalogNode,
 } from './catalogTaxonomy';
@@ -23,11 +22,10 @@ const LOW_SAMPLE_TRY_ONS = 5;
 const currency = new Intl.NumberFormat('en-CA', {
   style: 'currency',
   currency: 'CAD',
-  maximumFractionDigits: 0,
 });
 
 export function formatCurrency(value: number): string {
-  return currency.format(value);
+  return currency.format(value).replace(/\.00$/, '');
 }
 
 function roundPct(n: number): number {
@@ -62,11 +60,12 @@ export function rowsInPeriod(
   period: InsightsPeriod,
   now = new Date(),
 ): SurveyCInsightRow[] {
-  const cutoff = periodCutoff(period, now);
-  if (cutoff === null) return rows;
-  return rows.filter(
-    (row) => new Date(row.created_at).getTime() >= cutoff.getTime(),
-  );
+  const start = periodCutoff(period, now)?.getTime() ?? -Infinity;
+  const end = now.getTime();
+  return rows.filter((row) => {
+    const timestamp = Date.parse(row.created_at);
+    return timestamp >= start && timestamp <= end;
+  });
 }
 
 export interface Revenue {
@@ -74,13 +73,15 @@ export interface Revenue {
   unrealized: number;
 }
 
-/** Realized = try-ons that intended to buy; unrealized = walk-aways. */
+/** Estimated list value by purchase intent. Each response represents one unit. */
 export function revenueFor(rows: SurveyCInsightRow[]): Revenue {
   let realized = 0;
   let unrealized = 0;
 
   for (const row of rows) {
-    const price = priceForItem(row.selected_item) * row.response_count;
+    if (row.unit_price == null) continue;
+    const cents = Math.round(row.unit_price * 100);
+    const price = cents * row.response_count;
     if (row.intent === 'YES') {
       realized += price;
     } else {
@@ -88,7 +89,7 @@ export function revenueFor(rows: SurveyCInsightRow[]): Revenue {
     }
   }
 
-  return { realized, unrealized };
+  return { realized: realized / 100, unrealized: unrealized / 100 };
 }
 
 export interface AttributeDriver {
@@ -98,60 +99,69 @@ export interface AttributeDriver {
 }
 
 /**
- * Attribute most often rated poorly by shoppers who walked away.
- * Pass only the `NO` aggregate facts.
+ * Rank by frequency, breaking ties with the unrounded health score.
+ * Every attribute uses the same denominator within the intent group.
  */
+function rankDrivers(
+  rows: SurveyCInsightRow[],
+  kind: 'strength' | 'issue',
+): AttributeDriver[] {
+  const total = totalResponses(rows);
+  if (total === 0) return [];
+
+  const count = kind === 'strength' ? happyForAttribute : unhappyForAttribute;
+  return INSIGHT_ATTRIBUTES.map((attribute) => ({
+    attribute,
+    matches: count(rows, attribute),
+    score: sumForAttribute(rows, attribute),
+  }))
+    .filter(({ matches }) => matches > 0)
+    .sort((a, b) =>
+      b.matches - a.matches ||
+      (kind === 'strength' ? b.score - a.score : a.score - b.score),
+    )
+    .map(({ attribute, matches }) => ({
+      attribute,
+      share: roundPct(matches / total),
+    }));
+}
+
+export function rankedRejections(rows: SurveyCInsightRow[]): AttributeDriver[] {
+  return rankDrivers(rows.filter((row) => row.intent === 'NO'), 'issue');
+}
+
+/** Include unflagged attributes last so health reports still cover all four. */
+export function attributeHealthOrder(rejections: AttributeDriver[]): AttributeKey[] {
+  const ranked = rejections.map(({ attribute }) => attribute);
+  return [...ranked, ...INSIGHT_ATTRIBUTES.filter((key) => !ranked.includes(key))];
+}
+
 export function primaryRejectionReason(
-  walkAwayRows: SurveyCInsightRow[],
+  rows: SurveyCInsightRow[],
 ): AttributeDriver | null {
-  const total = totalResponses(walkAwayRows);
-  if (total === 0) return null;
-
-  let best: AttributeKey | null = null;
-  let bestShare = -1;
-  let bestMean = Infinity;
-
-  for (const key of INSIGHT_ATTRIBUTES) {
-    const share = unhappyForAttribute(walkAwayRows, key) / total;
-    const mean = sumForAttribute(walkAwayRows, key) / total;
-
-    if (share > bestShare || (share === bestShare && mean < bestMean)) {
-      best = key;
-      bestShare = share;
-      bestMean = mean;
-    }
-  }
-
-  return best ? { attribute: best, share: roundPct(bestShare) } : null;
+  return rankedRejections(rows)[0] ?? null;
 }
 
-/**
- * Attribute most often rated highly by shoppers who intended to buy.
- * Pass only the `YES` aggregate facts.
- */
 export function primaryStrength(
-  purchaseRows: SurveyCInsightRow[],
+  rows: SurveyCInsightRow[],
 ): AttributeDriver | null {
-  const total = totalResponses(purchaseRows);
-  if (total === 0) return null;
-
-  let best: AttributeKey | null = null;
-  let bestShare = -1;
-  let bestMean = -Infinity;
-
-  for (const key of INSIGHT_ATTRIBUTES) {
-    const share = happyForAttribute(purchaseRows, key) / total;
-    const mean = sumForAttribute(purchaseRows, key) / total;
-
-    if (share > bestShare || (share === bestShare && mean > bestMean)) {
-      best = key;
-      bestShare = share;
-      bestMean = mean;
-    }
-  }
-
-  return best ? { attribute: best, share: roundPct(bestShare) } : null;
+  const intended = rows.filter((row) => row.intent === 'YES');
+  return rankDrivers(intended, 'strength')[0] ?? null;
 }
+
+export function rejectionDetail(driver: AttributeDriver | null): string {
+  if (!driver) return 'No issues flagged in “No” responses';
+  const description = driver.attribute === 'fit'
+    ? 'reported a loose or tight fit'
+    : 'rated it 1 or 2';
+  return `${driver.share}% of “No” responses ${description}`;
+}
+
+export const VALUE_NOTE =
+  'Each try-on represents one survey response. Estimates use one unit at the current CAD list price and exclude items without a price. Sales are unverified.';
+
+export const HEALTH_NOTE =
+  'Fit scores 5 for just right, 3 for slightly loose or tight, and 1 for too loose or tight. Any fit mismatch counts as an issue. Other ratings count as issues at 1 or 2.';
 
 /**
  * Playbook mapping a driver attribute to a merchandising next step. These are
@@ -212,9 +222,7 @@ export function storeExecutiveMetrics(
     conversionRate: tryOns === 0 ? 0 : roundPct(conversions / tryOns),
     realizedRevenue: revenue.realized,
     unrealizedRevenue: revenue.unrealized,
-    primaryRejection: primaryRejectionReason(
-      rows.filter((row) => row.intent === 'NO'),
-    ),
+    primaryRejection: primaryRejectionReason(rows),
   };
 }
 
@@ -233,10 +241,8 @@ export interface SkuPerformance {
 
 function skuPerformance(
   entry: CatalogEntry,
-  rows: SurveyCInsightRow[],
+  skuRows: SurveyCInsightRow[],
 ): SkuPerformance {
-  const ids = new Set(leafItemIds(entry.node));
-  const skuRows = rows.filter((row) => ids.has(row.selected_item));
   const tryOns = totalResponses(skuRows);
   const conversions = totalResponses(
     skuRows.filter((row) => row.intent === 'YES'),
@@ -252,12 +258,8 @@ function skuPerformance(
     conversionRate: tryOns === 0 ? 0 : roundPct(conversions / tryOns),
     realizedRevenue: revenue.realized,
     unrealizedRevenue: revenue.unrealized,
-    rejectionReason: primaryRejectionReason(
-      skuRows.filter((row) => row.intent === 'NO'),
-    ),
-    strengthDriver: primaryStrength(
-      skuRows.filter((row) => row.intent === 'YES'),
-    ),
+    rejectionReason: primaryRejectionReason(skuRows),
+    strengthDriver: primaryStrength(skuRows),
   };
 }
 
@@ -269,10 +271,8 @@ export interface SkuPerformanceSplit {
 }
 
 /**
- * Splits SKUs on conversion relative to the store average, then ranks each
- * side by revenue. Ranking both lists on revenue alone would let a
- * high-traffic, high-price SKU top both — expensive items accumulate the most
- * lost revenue even when they convert well.
+ * Split by purchase intent before ranking by estimated catalog value. This
+ * prevents a high-volume, high-price SKU from leading both lists.
  *
  * Computes over the rows it is given — filter with `rowsInPeriod` first.
  */
@@ -280,8 +280,17 @@ export function skuPerformanceSplit(
   rows: SurveyCInsightRow[],
   limit = 3,
 ): SkuPerformanceSplit {
+  const byItem = new Map<string, SurveyCInsightRow[]>();
+  for (const row of rows) {
+    const group = byItem.get(row.selected_item);
+    if (group) group.push(row);
+    else byItem.set(row.selected_item, [row]);
+  }
   const all = entriesAtLevel('sku')
-    .map((entry) => skuPerformance(entry, rows))
+    .map((entry) => skuPerformance(
+      entry,
+      leafItemIds(entry.node).flatMap((id) => byItem.get(id) ?? []),
+    ))
     .filter((perf) => perf.tryOns > 0);
 
   const storeTryOns = totalResponses(rows);
@@ -291,8 +300,12 @@ export function skuPerformanceSplit(
   const storeConversionRate =
     storeTryOns === 0 ? 0 : roundPct(storeConversions / storeTryOns);
 
+  // Compare exact rates before display rounding. A zero-intent SKU cannot
+  // be a top performer, even when every survey in this period said no.
+  const atOrAboveAverage = (perf: SkuPerformance) =>
+    perf.conversions * storeTryOns >= storeConversions * perf.tryOns;
   const top = all
-    .filter((perf) => perf.conversionRate >= storeConversionRate)
+    .filter((perf) => perf.conversions > 0 && atOrAboveAverage(perf))
     .sort(
       (a, b) =>
         b.realizedRevenue - a.realizedRevenue ||
@@ -301,7 +314,7 @@ export function skuPerformanceSplit(
     .slice(0, limit);
 
   const worst = all
-    .filter((perf) => perf.conversionRate < storeConversionRate)
+    .filter((perf) => !atOrAboveAverage(perf))
     .sort(
       (a, b) =>
         b.unrealizedRevenue - a.unrealizedRevenue ||
@@ -461,17 +474,18 @@ export function volumeOverTime(
 
   const today = utcDayStart(now);
   let rangeStart: Date;
-  let rangeEnd: Date = today;
+  const rangeEnd = today;
 
   if (cutoff) {
     rangeStart = cutoff;
   } else if (filtered.length === 0) {
     rangeStart = addUtcDays(today, -29);
   } else {
-    const timestamps = filtered.map((row) =>
-      utcDayStart(new Date(row.created_at)).getTime(),
+    const first = filtered.reduce(
+      (min, row) => Math.min(min, Date.parse(row.created_at)),
+      today.getTime(),
     );
-    rangeStart = new Date(Math.min(...timestamps));
+    rangeStart = utcDayStart(new Date(first));
   }
 
   const spanDays = Math.max(

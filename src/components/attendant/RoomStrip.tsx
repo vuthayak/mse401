@@ -100,7 +100,7 @@ export function RoomStrip({
             )}
             <span className="attendant-room-tile-num">{room}</span>
             <span className="attendant-room-tile-count">
-              {count === 0 ? 'Clear' : count}
+              {count === 0 ? (occupied ? 'In use' : 'Clear') : count}
             </span>
             {occupied && (
               <span

@@ -10,7 +10,7 @@ import {
   type DwellAverage,
   type DwellFlag,
 } from '../../lib/dwellTime';
-import { catalogImageUrl } from '../../lib/recommendItem';
+import { catalogImageUrl } from '../../lib/catalogImage';
 
 interface RoomCartCardProps {
   cart: FittingRoomCart;

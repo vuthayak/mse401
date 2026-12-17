@@ -1,7 +1,5 @@
 -- Run this in Supabase → SQL Editor (New query → Run)
--- Breaking change: drops legacy survey_responses table.
-
-drop table if exists public.survey_responses;
+-- Existing feedback, including the legacy survey_responses table, is preserved.
 
 create table if not exists public.survey_a_responses (
   id uuid primary key default gen_random_uuid(),
@@ -68,7 +66,7 @@ grant insert on table public.survey_b_responses to anon;
 grant insert on table public.survey_c_responses to anon;
 
 -- Insights dashboard reads via RPC (no direct table SELECT for anon).
--- See supabase/add-survey-c-insights-rpc.sql for get_survey_c_insights_rows().
+-- See supabase/add-insights-aggregates.sql for get_survey_c_insights_rows().
 
 drop policy if exists "anon_insert_survey_a_responses" on public.survey_a_responses;
 create policy "anon_insert_survey_a_responses"

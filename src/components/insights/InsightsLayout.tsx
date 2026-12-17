@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
+import { rowsInPeriod } from '../../lib/storeInsights';
 import {
   fetchSurveyCInsights,
   type SurveyCInsightRow,
@@ -29,12 +30,12 @@ export function InsightsLayout() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function load() {
       setState({ status: 'loading' });
-      const outcome = await fetchSurveyCInsights();
-      if (cancelled) return;
+      const outcome = await fetchSurveyCInsights(controller.signal);
+      if (controller.signal.aborted) return;
 
       if (outcome.status === 'skipped') {
         setState({ status: 'skipped' });
@@ -44,16 +45,17 @@ export function InsightsLayout() {
         setState({ status: 'error', message: outcome.message });
         return;
       }
-      if (outcome.rows.length === 0) {
+      const rows = rowsInPeriod(outcome.rows, 'all');
+      if (rows.length === 0) {
         setState({ status: 'empty' });
         return;
       }
-      setState({ status: 'ready', rows: outcome.rows });
+      setState({ status: 'ready', rows });
     }
 
     void load();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [refreshKey]);
 
@@ -71,8 +73,7 @@ export function InsightsLayout() {
                   <h1 className="insights-title">Fitting Room Intelligence</h1>
                 </Link>
                 <p className="insights-subtitle">
-                  Try-on behaviour, conversion, and lost revenue across the
-                  catalog.
+                  Try-on feedback, purchase intent and estimated item value.
                 </p>
               </div>
               <div className="insights-header-actions">
@@ -101,8 +102,8 @@ export function InsightsLayout() {
               <div className="insights-banner insights-banner--warn">
                 <strong>Supabase not configured.</strong> Add{' '}
                 <code>VITE_SUPABASE_URL</code> and{' '}
-                <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>,
-                then run <code>supabase/add-survey-c-insights-rpc.sql</code>.
+                <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>
+                {' '}and restart the app.
               </div>
             ) : null}
 
@@ -110,9 +111,8 @@ export function InsightsLayout() {
               <div className="insights-banner insights-banner--error">
                 <strong>Could not load insights.</strong> {state.message}
                 <p className="insights-banner-hint">
-                  If the table exists but reads fail, run{' '}
-                  <code>supabase/add-survey-c-insights-rpc.sql</code> in the SQL
-                  Editor.
+                  Check the connection and retry. If the problem persists, verify
+                  that the database upgrade in the README has been applied.
                 </p>
               </div>
             ) : null}

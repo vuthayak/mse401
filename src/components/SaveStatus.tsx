@@ -1,8 +1,10 @@
 import type { CSSProperties } from 'react';
 import type { PersistOutcome } from '../lib/persistSurvey';
 
+export type SaveOutcome = PersistOutcome | { status: 'cart-error' };
+
 interface SaveStatusProps {
-  outcome: PersistOutcome | null;
+  outcome: SaveOutcome | null;
   saving?: boolean;
   /** When save failed, offer an in-memory retry of the same record. */
   onRetry?: () => void;
@@ -33,17 +35,16 @@ export function SaveStatus({
     );
   }
 
-  if (outcome.status === 'skipped') {
-    return (
-      <p style={styles.skipped} role="status">
-        Database not configured — response not persisted.
-      </p>
-    );
-  }
+  const errorText =
+    outcome.status === 'cart-error'
+      ? 'Could not update your item. Retry to finish this rating.'
+      : outcome.status === 'skipped'
+        ? 'Saving is unavailable. Please ask an attendant for help.'
+        : 'Could not save to database. Check the connection and try again.';
 
   return (
     <div style={styles.errorBox} role="alert">
-      <p style={styles.errorText}>Could not save to database: {outcome.message}</p>
+      <p style={styles.errorText}>{errorText}</p>
       {onRetry ? (
         <button
           type="button"
@@ -76,15 +77,6 @@ const styles: Record<string, CSSProperties> = {
     borderRadius: 8,
     fontSize: 16,
     color: '#1e4620',
-  },
-  skipped: {
-    margin: '0 0 16px',
-    padding: '12px 16px',
-    background: '#fff8e6',
-    border: '1px solid #e6d9a8',
-    borderRadius: 8,
-    fontSize: 16,
-    color: '#5c4a00',
   },
   errorBox: {
     margin: '0 0 16px',
