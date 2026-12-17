@@ -5,9 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExportSheet } from '../../lib/exportInsights';
 import { makeInsightFact } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { CategoryPage } from './CategoryPage';
-import { InsightsHome } from './InsightsHome';
-import { InsightsLayout } from './InsightsLayout';
+import InsightsRoutes from './InsightsRoutes';
 
 const fetchSurveyCInsights = vi.fn();
 const downloadInsightsWorkbook = vi.fn<(sheets: ExportSheet[], filename: string) => void>();
@@ -68,10 +66,7 @@ const ESSENTIAL_PATH = '/insights/c/hoodies/zip-hoodies/essential-zip-hoodie';
 function renderInsights(route = '/insights') {
   return renderWithProviders(
     <Routes>
-      <Route path="/insights" element={<InsightsLayout />}>
-        <Route index element={<InsightsHome />} />
-        <Route path="c/*" element={<CategoryPage />} />
-      </Route>
+      <Route path="/insights/*" element={<InsightsRoutes />} />
     </Routes>,
     { route },
   );

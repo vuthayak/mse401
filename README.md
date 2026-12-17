@@ -36,7 +36,8 @@ Use **one** of these commands from the repository root. It writes a single SQL t
    select public.recommend_items('nike-windrunner-black-m', 4, 4, 4, 4);
    ```
 3. Deploy Pages, reload open kiosks, check in a room, decline a purchase, request a size and confirm it on the attendant screen. Check that the dashboard reflects the survey. Keep the old service available until that check passes.
-4. Once old clients have stopped using it, retire the Render service and its dedicated credentials. The optional [legacy RPC cleanup](supabase/retire-recommender.sql) removes three old functions on upgraded vector installations. It leaves existing tables, data and extensions intact.
+4. Once old clients have stopped using it, turn off Render Auto-Deploy and Blueprint Auto Sync, then retire the service and its dedicated credentials. In GitHub, deactivate the old recommender deployments and remove their empty environment. Keep `github-pages` active.
+5. The optional [legacy RPC cleanup](supabase/retire-recommender.sql) removes three old functions on upgraded vector installations. It leaves existing tables, data and extensions intact.
 
 For a test project, [sample responses](supabase/seed-survey-c.sql) load 64 synthetic answers with recent dates. [Sample requests](supabase/seed-attendant-demo.sql) populate unoccupied demo rooms. Neither file runs during an upgrade.
 

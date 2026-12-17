@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Landing } from './components/Landing';
+import { recoverInsightsImport } from './lib/recoverInsightsImport';
 
 // Only load the kiosk, staff tools or analytics when a visitor opens that view.
 const SurveyA = lazy(() => import('./surveys/SurveyA').then(m => ({ default: m.SurveyA })));
@@ -9,14 +10,8 @@ const SurveyC = lazy(() => import('./surveys/SurveyC').then(m => ({ default: m.S
 const AttendantScreen = lazy(() =>
   import('./components/attendant/AttendantScreen').then(m => ({ default: m.AttendantScreen })),
 );
-const InsightsLayout = lazy(() =>
-  import('./components/insights/InsightsLayout').then(m => ({ default: m.InsightsLayout })),
-);
-const InsightsHome = lazy(() =>
-  import('./components/insights/InsightsHome').then(m => ({ default: m.InsightsHome })),
-);
-const CategoryPage = lazy(() =>
-  import('./components/insights/CategoryPage').then(m => ({ default: m.CategoryPage })),
+const InsightsRoutes = lazy(() =>
+  import('./components/insights/InsightsRoutes').catch(recoverInsightsImport),
 );
 
 // A kiosk left open during a Pages deployment can reference an old chunk URL.
@@ -49,10 +44,7 @@ export function App() {
             <Route path="/survey-b" element={<SurveyB />} />
             <Route path="/survey-c" element={<SurveyC />} />
             <Route path="/attendant" element={<AttendantScreen />} />
-            <Route path="/insights" element={<InsightsLayout />}>
-              <Route index element={<InsightsHome />} />
-              <Route path="c/*" element={<CategoryPage />} />
-            </Route>
+            <Route path="/insights/*" element={<InsightsRoutes />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
