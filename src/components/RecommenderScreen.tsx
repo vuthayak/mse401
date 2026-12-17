@@ -13,7 +13,7 @@ import type { ProductDisplayItem, SurveyItem } from '../types/survey';
 
 export type RecommenderState =
   | { status: 'loading' }
-  | { status: 'ready'; result: RecommendationResult }
+  | { status: 'ready'; result: RecommendationResult; personalized: boolean }
   | { status: 'empty'; message: string };
 
 export type SizeOptionsState =
@@ -151,7 +151,8 @@ export function RecommenderScreen({
   for (const sent of requests) statuses[sent.variationId] = 'done';
   const isConfirmed = completedRequest !== null;
   const requesting = Object.values(attempts).includes('saving');
-  const canLeave = !requesting && !saving && saveOutcome?.status === 'saved';
+  // Opening a rated item from the cart has no feedback save to wait for.
+  const canLeave = !requesting && !saving && (!saveOutcome || saveOutcome.status === 'saved');
 
   useEffect(() => {
     document.title = isConfirmed ? 'Request confirmed — Survey' : 'Recommendation — Survey';
@@ -212,6 +213,11 @@ export function RecommenderScreen({
         <RequestConfirmation request={completedRequest} fittingRoom={fittingRoom} />
       ) : (
         <fieldset disabled={requesting} className="request-options">
+          {state.status === 'ready' && !state.personalized && (
+            <p className="recommender-note">
+              These recommendations are based on the item and size only.
+            </p>
+          )}
           {sizeOptions.status === 'ready' && (
             <SizeRequestPanel
               options={sizeOptions.options}

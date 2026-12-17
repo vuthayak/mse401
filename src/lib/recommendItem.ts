@@ -1,4 +1,4 @@
-import type { AttributeKey, ScaleRating } from '../types/survey';
+import type { ScaleRatings } from '../types/survey';
 import { getSupabase } from './supabase';
 import { OfflineError, TimeoutError, withRetry } from './withRetry';
 
@@ -69,7 +69,8 @@ function toItem(row: CatalogRow): CurrentItem {
 
 interface RecommendParams {
   selectedItemId: string;
-  ratings: Record<AttributeKey, ScaleRating>;
+  /** A reloaded kiosk has only the tried variation. The matcher accepts null preferences. */
+  ratings: ScaleRatings | null;
   signal?: AbortSignal;
 }
 
@@ -89,10 +90,10 @@ export async function fetchRecommendations({
         const { data, error } = await supabase
           .rpc('recommend_items', {
             p_variation_id: selectedItemId,
-            p_fabric: ratings.fabric,
-            p_fit: ratings.fit,
-            p_colour: ratings.colour,
-            p_price: ratings.price,
+            p_fabric: ratings?.fabric ?? null,
+            p_fit: ratings?.fit ?? null,
+            p_colour: ratings?.colour ?? null,
+            p_price: ratings?.price ?? null,
           })
           .abortSignal(attemptSignal);
         if (error) throw error;

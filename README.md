@@ -68,7 +68,9 @@ On the room iPad, **Another size** opens live stock for the garment. **Request L
 
 ## Recommendations
 
-On a “No” answer, the tablet saves feedback, fetches size options and calls [recommend_items](supabase/recommender-rpc.sql) concurrently. Matching takes the tried variation and four ratings. The database returns up to three distinct, in-stock styles from the same category group with short reasons.
+On a “No” answer, the tablet saves feedback, fetches size options and calls [recommend_items](supabase/recommender-rpc.sql) concurrently. “Yes” returns to **Your items**. After either answer, **View recommendations** on the rated item checks current stock again without resubmitting feedback. Previously requested options remain disabled.
+
+Matching uses the tried variation and four ratings held in memory for the active visit. After a page reload, the tablet can still suggest similar items using the garment and size alone. The database returns up to three distinct, in-stock styles from the same category group with short reasons.
 
 - A fit of 3 keeps the size. Ratings 1–2 seek a smaller size and 4–5 seek a larger size. If the size step is unavailable, a different cut in the right direction can qualify.
 - A fabric or colour rating of 1–2 requires that attribute to change. A low price rating requires a lower price. Savings of at least 25% are preferred, with smaller savings allowed if the preferred tier is empty.

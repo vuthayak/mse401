@@ -7,7 +7,7 @@ export function PrivacyNotice({ onAcknowledge }: PrivacyNoticeProps) {
     <main id="main-content" className="survey-main visit-intro" tabIndex={-1}>
       <h1>Before you start</h1>
       <p className="visit-intro-lead">
-        Request another size, give feedback or do both. Feedback is optional.
+        Request another size or rate items for recommendations. Feedback is optional.
       </p>
       <div className="notice-details">
         <p>

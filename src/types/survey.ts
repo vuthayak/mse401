@@ -157,13 +157,14 @@ export const INTENT_STEM =
 export const INTENT_LABEL_PURCHASE = 'I plan on purchasing';
 export const INTENT_LABEL_LEAVE = 'I plan on not purchasing, give me recommendations';
 
-export type PartialScaleRatings = Partial<Record<AttributeKey, ScaleRating>>;
+export type ScaleRatings = Record<AttributeKey, ScaleRating>;
+export type PartialScaleRatings = Partial<ScaleRatings>;
 
 export type PartialBinaryRatings = Partial<Record<AttributeKey, boolean>>;
 
 export function isScaleRatingsComplete(
   ratings: PartialScaleRatings,
-): ratings is Record<AttributeKey, ScaleRating> {
+): ratings is ScaleRatings {
   return (
     ratings.fabric !== undefined &&
     ratings.fit !== undefined &&

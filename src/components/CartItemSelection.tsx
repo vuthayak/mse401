@@ -3,7 +3,7 @@ import { CartSizePanel, type SizeRequests } from './CartSizePanel';
 import { persistItemRequest } from '../lib/itemRequests';
 import type { SizeOption } from '../lib/fetchSizeOptions';
 import type { SentRequest, ShopperRequest } from '../lib/useVisitRequests';
-import type { CartItem, CartItemStatus } from '../lib/carts';
+import type { CartItem } from '../lib/carts';
 import { catalogImageUrl } from '../lib/catalogImage';
 
 interface CartItemSelectionProps {
@@ -19,12 +19,6 @@ interface CartItemSelectionProps {
   onDone: () => void;
   headingRef?: (el: HTMLHeadingElement | null) => void;
   finishing?: boolean;
-}
-
-function statusClass(status: CartItemStatus): string {
-  if (status === 'rated') return 'cart-item-status--rated';
-  if (status === 'skipped') return 'cart-item-status--skipped';
-  return 'cart-item-status--pending';
 }
 
 const price = new Intl.NumberFormat('en-CA', {
@@ -57,6 +51,11 @@ function VisitItems({
   const requests: SizeRequests = { ...attempts };
   for (const sent of visitRequests) requests[sent.variationId] = 'sent';
   const sending = Object.values(attempts).includes('sending');
+  const guidance = items.some((item) => item.status === 'pending')
+    ? 'Give feedback to see recommendations. You can request another size anytime.'
+    : items.some((item) => item.status === 'rated')
+      ? 'View recommendations for any rated item or request another size.'
+      : 'You can still request another size before you finish.';
 
   async function request(item: CartItem, option: SizeOption) {
     const { variationId, size } = option;
@@ -93,9 +92,7 @@ function VisitItems({
         <h1 ref={headingRef} className="item-selection-heading" tabIndex={-1}>
           Your items
         </h1>
-        <p className="item-selection-subheading">
-          Request another size or give feedback on an item.
-        </p>
+        <p className="item-selection-subheading">{guidance}</p>
       </div>
 
       <div className="item-selection-list">
@@ -120,7 +117,7 @@ function VisitItems({
                 >
                   Another size
                 </button>
-                {item.status === 'pending' ? (
+                {item.status === 'pending' && (
                   <>
                     <button
                       type="button"
@@ -141,10 +138,17 @@ function VisitItems({
                       Skip
                     </button>
                   </>
-                ) : (
-                  <span className={`cart-item-status ${statusClass(item.status)}`}>
-                    {item.status === 'rated' ? 'Rated' : 'Skipped'}
-                  </span>
+                )}
+                {item.status === 'rated' && (
+                  <button
+                    type="button"
+                    className="text-btn cart-item-recommendations"
+                    aria-describedby={`item-${item.id}`}
+                    disabled={sending}
+                    onClick={() => onSelect(item)}
+                  >
+                    View recommendations
+                  </button>
                 )}
               </div>
               {visitRequests
@@ -235,7 +239,14 @@ function CartItemContent({ item, imageUrl }: { item: CartItem; imageUrl: string 
         <span className="item-selection-tagline">
           {item.brand} · {item.colorLabel} · Size {item.size}
         </span>
-        <span className="cart-item-price">{price.format(item.unitPrice)} CAD</span>
+        <span className="cart-item-price">
+          {price.format(item.unitPrice)} CAD
+          {item.status !== 'pending' && (
+            <span className="cart-item-status">
+              {item.status === 'rated' ? 'Rated' : 'Skipped'}
+            </span>
+          )}
+        </span>
       </div>
     </>
   );

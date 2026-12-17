@@ -27,6 +27,7 @@ import {
   type IntentDecision,
   type PartialScaleRatings,
   type ScaleRating,
+  type ScaleRatings,
   type SurveyCResponse,
   type TryOnItem,
 } from '../types/survey';
@@ -58,7 +59,7 @@ function stepAnnouncement(step: SurveyStep, showingRecommender: boolean): string
 
 function formatMissingHelp(missingLabels: string[]): string {
   if (missingLabels.length === 0) {
-    return 'Choose Yes or No to submit your feedback.';
+    return 'Choose Yes or No to submit your feedback. You can view recommendations either way.';
   }
   if (missingLabels.length === 1) {
     return `Rate ${missingLabels[0]} before answering.`;
@@ -103,6 +104,8 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
   });
   const stepHeadingRef = useRef<HTMLElement | null>(null);
   const activeCartId = useRef<string | null>(null);
+  // Keep only the matching inputs for this visit. Never persist them on a shared iPad.
+  const savedRatings = useRef(new Map<string, ScaleRatings>());
   // One lifetime for this item's save, retries, alternatives and size lookup.
   const itemRequest = useRef<AbortController | null>(null);
 
@@ -132,6 +135,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
   // A background refresh can fail while the same cart is still present.
   // Clear answers only on actual removal or replacement, before painting.
   useLayoutEffect(() => {
+    if (!cartActive || activeCartId.current !== cart.id) savedRatings.current.clear();
     if (cartActive && activeCartId.current && activeCartId.current !== cart.id) {
       // An acknowledgement from the last shopper does not transfer.
       clearItemFlow();
@@ -197,7 +201,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
   );
 
   const handleItemSelect = (item: CartItem) => {
-    if (!cartActive || cartBusy) return;
+    if (!cartActive || cartBusy || itemRequest.current || item.status === 'skipped') return;
     touchActivity();
     setCartAction(null);
     setSelection({
@@ -205,7 +209,14 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
       itemId: item.id,
       product: cartItemToTryOnItem(item),
     });
-    setStep('ratings');
+    if (item.status === 'rated') {
+      const controller = new AbortController();
+      itemRequest.current = controller;
+      const preferences = savedRatings.current.get(item.id) ?? null;
+      void showRecommendations(item.variationId, preferences, controller.signal);
+    } else {
+      setStep('ratings');
+    }
   };
 
   const handleSkip = async (item: CartItem) => {
@@ -254,6 +265,8 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
       return;
     }
 
+    const { fabric, fit, colour, price } = record;
+    savedRatings.current.set(selection.itemId, { fabric, fit, colour, price });
     if (record.intent === 'YES') {
       returnToItems();
     } else {
@@ -269,10 +282,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
       id: crypto.randomUUID(),
       session_token: cart.sessionToken,
       selected_item: selectedItem.id,
-      fabric: ratings.fabric,
-      fit: ratings.fit,
-      colour: ratings.colour,
-      price: ratings.price,
+      ...ratings,
       intent: decision,
     };
     const controller = new AbortController();
@@ -280,10 +290,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
     setResponse(record);
 
     if (decision === 'NO') {
-      setRecommender({ status: 'loading' });
-      setStep('result');
-      void loadRecommendations(record, controller.signal);
-      void loadSizeOptions(record, controller.signal);
+      void showRecommendations(selectedItem.id, ratings, controller.signal);
     }
     void saveResponse(record, controller.signal);
   };
@@ -293,15 +300,17 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
     void saveResponse(response, itemRequest.current.signal);
   };
 
-  const loadRecommendations = async (record: SurveyCResponse, signal: AbortSignal) => {
+  const showRecommendations = async (
+    selectedItemId: string,
+    preferences: ScaleRatings | null,
+    signal: AbortSignal,
+  ) => {
+    setRecommender({ status: 'loading' });
+    setStep('result');
+    void loadSizeOptions(selectedItemId, signal);
     const outcome = await fetchRecommendations({
-      selectedItemId: record.selected_item,
-      ratings: {
-        fabric: record.fabric,
-        fit: record.fit,
-        colour: record.colour,
-        price: record.price,
-      },
+      selectedItemId,
+      ratings: preferences,
       signal,
     }).catch(() => ({
       status: 'error' as const,
@@ -311,7 +320,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
     if (signal.aborted) return;
 
     if (outcome.status === 'ok' && outcome.result.items.length > 0) {
-      setRecommender({ status: 'ready', result: outcome.result });
+      setRecommender({ status: 'ready', result: outcome.result, personalized: !!preferences });
       setStatusMessage(
         `${outcome.result.items.length} alternative${
           outcome.result.items.length === 1 ? '' : 's'
@@ -331,9 +340,9 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
     });
   };
 
-  const loadSizeOptions = async (record: SurveyCResponse, signal: AbortSignal) => {
+  const loadSizeOptions = async (variationId: string, signal: AbortSignal) => {
     const outcome = await fetchSizeOptions({
-      variationId: record.selected_item,
+      variationId,
       signal,
     }).catch(() => ({
       status: 'error' as const,
@@ -355,6 +364,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
       return;
     }
     clearItemFlow();
+    savedRatings.current.clear();
     resetSession();
     setStep('visit-complete');
   };
@@ -372,7 +382,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
   );
 
   function renderStep() {
-    if (step === 'result' && response && selectedItem && recommender) {
+    if (step === 'result' && cart && selectedItem && recommender) {
       return (
         <RecommenderScreen
           requests={requests}
@@ -380,7 +390,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
           originalItem={selectedItem}
           state={recommender}
           sizeOptions={sizeOptions}
-          sessionToken={response.session_token}
+          sessionToken={cart.sessionToken}
           fittingRoom={fittingRoom}
           saveOutcome={saveOutcome}
           saving={saving}
@@ -389,8 +399,7 @@ export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiPr
           onStartOver={returnToItems}
           onActivity={touchActivity}
           startOverLabel={
-            pendingItems.length > 1 ||
-            (pendingItems.length === 1 && pendingItems[0]?.id !== selection?.itemId)
+            !response || pendingItems.some((item) => item.id !== selection?.itemId)
               ? 'Back to your items'
               : 'Done with this item'
           }

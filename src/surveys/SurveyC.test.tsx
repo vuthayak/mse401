@@ -1,10 +1,10 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCart, makeCartItem } from '../test/fixtures';
 import { renderWithProviders } from '../test/renderWithProviders';
 import { SurveyC } from './SurveyC';
-import type { FittingRoomCartStatus } from '../lib/useFittingRoomCart';
+import type { FittingRoomCartStatus, UseFittingRoomCartResult } from '../lib/useFittingRoomCart';
 
 vi.mock('motion/react', async () => import('../test/mocks/motion'));
 
@@ -23,7 +23,7 @@ const cartHook = {
   status: 'ready' as FittingRoomCartStatus,
   error: null as string | null,
   reload: vi.fn(),
-  markItemStatus: vi.fn(async () => true),
+  markItemStatus: vi.fn<UseFittingRoomCartResult['markItemStatus']>(),
   finish: vi.fn(async () => true),
   touchActivity: vi.fn(),
 };
@@ -193,7 +193,13 @@ beforeEach(() => {
   cartHook.status = 'ready';
   cartHook.error = null;
   cartHook.finish.mockResolvedValue(true);
-  cartHook.markItemStatus.mockResolvedValue(true);
+  cartHook.markItemStatus.mockImplementation(async (id, status) => {
+    cartHook.cart = {
+      ...cartHook.cart,
+      items: cartHook.cart.items.map((item) => item.id === id ? { ...item, status } : item),
+    };
+    return true;
+  });
   isOnline.mockReturnValue(true);
   persistSurveyCResponse.mockResolvedValue({
     status: 'saved',
@@ -255,10 +261,12 @@ describe('NFR-01 (Built) - privacy gate and anonymous session', () => {
     expect(
       screen.getByRole('heading', { name: 'Before you start' }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/rate items for recommendations/i)).toBeVisible();
     expect(screen.queryByText('Your items')).not.toBeInTheDocument();
 
     await acknowledgePrivacy(user);
-    expect(screen.getByText('Your items')).toBeInTheDocument();
+    expect(screen.getByText(/Give feedback to see recommendations/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /View recommendations/i })).toBeNull();
     expect(
       screen.getByText('Fitting room 2'),
     ).toBeInTheDocument();
@@ -287,7 +295,7 @@ describe('FR-04a (Survey MVP built) - rate item attributes', () => {
     expect(fetchRecommendations).not.toHaveBeenCalled();
     expect(
       screen.getByText(/Choose Yes or No to submit your feedback/i),
-    ).toBeInTheDocument();
+    ).toHaveTextContent('You can view recommendations either way.');
   });
 });
 
@@ -420,6 +428,112 @@ describe('FR-01d (MVP built) - display recommendations on tablet', () => {
       await screen.findByText(/You might also like/i),
     ).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+});
+
+describe('View recommendations from the cart', () => {
+  it('uses the item and size alone when a reloaded cart has no ratings in memory', async () => {
+    const user = userEvent.setup();
+    const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
+    await selectItemAndRate(user);
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(await screen.findByText('Rated')).toBeVisible();
+    view.unmount();
+
+    renderWithProviders(<SurveyC />, { route: '/survey-c' });
+    await acknowledgePrivacy(user);
+    await user.click(screen.getByRole('button', { name: 'View recommendations' }));
+    expect(await screen.findByText(/based on the item and size only/i)).toBeVisible();
+    expect(fetchRecommendations).toHaveBeenCalledExactlyOnceWith({
+      selectedItemId: 'nike-windrunner-black-m', ratings: null, signal: expect.any(AbortSignal),
+    });
+    expect(screen.queryByText('Feedback saved.')).toBeNull();
+    expect(persistSurveyCResponse).toHaveBeenCalledOnce();
+    expect(cartHook.markItemStatus).toHaveBeenCalledOnce();
+  });
+
+  it('uses the original ratings for each garment after two Yes answers without resubmitting', async () => {
+    const user = userEvent.setup();
+    const jacket = makeCartItem({
+      id: 'cart-item-2',
+      variationId: 'adidas-santiago-track-colourblock-navy-m',
+      title: 'Adidas Santiago Track Jacket',
+    });
+    cartHook.cart.items.push(jacket);
+    renderWithProviders(<SurveyC />, { route: '/survey-c' });
+    await selectItemAndRate(user);
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    await user.click(await screen.findByRole('button', { name: /Give feedback on Adidas/i }));
+    for (const name of ['Fabric: Like it', 'Fit: A bit loose', 'Colour: Neutral', 'Price: Too high']) {
+      await user.click(screen.getByRole('button', { name }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(fetchRecommendations).not.toHaveBeenCalled();
+
+    for (const [item, ratings] of [
+      [cartHook.cart.items[0], { fabric: 5, fit: 3, colour: 5, price: 5 }],
+      [jacket, { fabric: 4, fit: 2, colour: 3, price: 1 }],
+    ] as const) {
+      const row = within(await screen.findByRole('article', { name: item.title }));
+      await user.click(row.getByRole('button', { name: /view recommendations/i }));
+      expect(await screen.findByText('You might also like')).toBeVisible();
+      expect(fetchRecommendations).toHaveBeenLastCalledWith({
+        selectedItemId: item.variationId, ratings, signal: expect.any(AbortSignal),
+      });
+      await user.click(screen.getByRole('button', { name: 'Back to your items' }));
+    }
+    expect(await screen.findByText('Your items')).toBeVisible();
+    expect(fetchRecommendations).toHaveBeenCalledTimes(2);
+    expect(persistSurveyCResponse).toHaveBeenCalledTimes(2);
+    expect(cartHook.markItemStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes stock after No and keeps a previously requested option disabled', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SurveyC />, { route: '/survey-c' });
+    await selectItemAndRate(user);
+    await user.click(screen.getByRole('button', { name: 'No' }));
+    const request = { name: /Request the Essential Full-Zip Hoodie/i };
+    await user.click(await screen.findByRole('button', request));
+    expect(await screen.findByText('Request sent')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Done with this item' }));
+
+    fetchRecommendations.mockResolvedValueOnce({
+      status: 'ok',
+      result: { ...recommendationResult, items: [{ ...recommendationResult.items[0], inStock: 7 }] },
+    });
+    await user.click(await screen.findByRole('button', { name: /view recommendations/i }));
+    expect(await screen.findByText(/7 in stock now/i)).toBeVisible();
+    expect(fetchRecommendations).toHaveBeenCalledTimes(2);
+    expect(fetchRecommendations).toHaveBeenLastCalledWith({
+      selectedItemId: 'nike-windrunner-black-m',
+      ratings: { fabric: 5, fit: 3, colour: 5, price: 5 },
+      signal: expect.any(AbortSignal),
+    });
+    expect(screen.getByRole('button', request)).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Back to your items' }));
+    expect(await screen.findByText('Your items')).toBeVisible();
+    expect(persistSurveyCResponse).toHaveBeenCalledOnce();
+    expect(cartHook.markItemStatus).toHaveBeenCalledOnce();
+    expect(persistItemRequest).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a reopened lookup on room handoff and forgets the previous preferences', async () => {
+    const user = userEvent.setup();
+    const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
+    await selectItemAndRate(user);
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    fetchRecommendations.mockReturnValueOnce(new Promise(() => {}));
+    await user.click(await screen.findByRole('button', { name: 'View recommendations' }));
+    expect(await screen.findByText('Finding your alternatives')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Back to your items' })).toBeEnabled();
+
+    cartHook.cart = makeCart({ id: 'next', sessionToken: 'next', items: cartHook.cart.items });
+    view.rerender(<SurveyC />);
+    expect(fetchRecommendations.mock.calls[0][0].signal.aborted).toBe(true);
+    await acknowledgePrivacy(user);
+    await user.click(screen.getByRole('button', { name: 'View recommendations' }));
+    expect(fetchRecommendations.mock.calls[1][0].ratings).toBeNull();
   });
 });
 

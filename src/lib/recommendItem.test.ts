@@ -56,6 +56,14 @@ describe('recommendations', () => {
     });
   });
 
+  it('requests item-only matches without inventing ratings after a reload', async () => {
+    abortSignal.mockResolvedValue({ data: { current_item: jacket, recommendations: [] } });
+    await fetchRecommendations({ selectedItemId: jacket.item_id, ratings: null });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('recommend_items', {
+      p_variation_id: jacket.item_id, p_fabric: null, p_fit: null, p_colour: null, p_price: null,
+    });
+  });
+
   it('distinguishes no appropriate stock from a missing catalog item', async () => {
     abortSignal.mockResolvedValueOnce({ data: { current_item: jacket, recommendations: [] } })
       .mockResolvedValueOnce({ data: null });
