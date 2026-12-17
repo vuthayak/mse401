@@ -101,6 +101,7 @@ function ComparisonHighlight({ result, side }: ComparisonProps) {
 
 function ComparisonSummary({ result, showAll }: { result: IntentComparison; showAll: boolean }) {
   const total = result.yes + result.no;
+  const shared = result.strengths.filter((item) => result.issues.includes(item));
   return (
     <section className="insights-panel compare-overview" aria-label="Purchase intent comparison">
       <div className="compare-summary">
@@ -130,6 +131,15 @@ function ComparisonSummary({ result, showAll }: { result: IntentComparison; show
           </section>
         )}
       </div>
+      {shared.length > 0 && (
+        <p className="compare-overlap">
+          <strong>
+            Why {shared.length === 1 ? 'does' : 'do'} {names(shared).toLowerCase()} appear twice?
+          </strong>{' '}
+          The Yes group gave positive ratings more often, and the No group gave negative ratings
+          more often.
+        </p>
+      )}
       <details className="compare-guide">
         <summary>
           {showAll ? 'How to read these numbers' : 'See all store ratings and scoring rules'}

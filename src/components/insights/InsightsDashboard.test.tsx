@@ -577,6 +577,20 @@ describe('Optional Yes and No comparison', () => {
     expect(screen.getByRole('table', { name: 'Positive ratings' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Too early to compare' })).toBeNull();
   });
+
+  it('explains why the same attribute can lead in both directions', async () => {
+    fetchSurveyCInsights.mockResolvedValueOnce({
+      status: 'ok',
+      rows: [
+        makeInsightFact({ ...hoodie, intent: 'YES', response_count: 5, colour: 5 }),
+        makeInsightFact({ ...hoodie, intent: 'NO', response_count: 5, colour: 1 }),
+      ],
+    });
+    renderInsights('/insights?view=compare');
+    expect(await screen.findByText('Why does colour appear twice?')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Top strength' })).toHaveTextContent('Colour');
+    expect(screen.getByRole('region', { name: 'Top issue' })).toHaveTextContent('Colour');
+  });
 });
 
 describe('FR-02a (Not started) - unique session identifier', () => {

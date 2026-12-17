@@ -61,6 +61,8 @@
 .compare-pair + .compare-pair .report-meter span { background: #81939f; }
 .compare-wait { grid-column: span 2; align-content: center; }
 .compare-wait p { max-width: 58ch; }
+.insights-shell .compare-overlap { margin-top: 16px; color: var(--secondary); font-size: 14px; }
+.compare-overlap strong { color: var(--ink); font-weight: 600; margin-right: 6px; }
 .compare-guide { margin-top: 18px; border-top: 1px solid var(--rule); }
 .compare-guide summary {
   width: fit-content;

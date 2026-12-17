@@ -53,9 +53,25 @@ The 45-point price gap means that 55% of No answers and 10% of Yes answers rated
 
 ### Why an attribute can appear on both sides
 
+The dashboard explains this directly under the bars whenever a strength and issue share a name. Each direction answers a separate question.
+
 In the repository’s [sample data](../supabase/seed-survey-c.sql), the University of Waterloo Zip Hoodie has eight Yes and five No answers. Five of the eight Yes answers rate colour positively, compared with zero of the five No answers. That gives colour a **62.5-point strength gap**. Three of the five No answers rate colour negatively, compared with one of the eight Yes answers. That also gives colour a **47.5-point issue gap**.
 
 Both are useful. The people who like the colour and those who dislike it are concentrated in different groups. Check the colourways and sizes before changing the assortment. A product-level comparison alone cannot identify which variation is responsible.
+
+### What changed in the live demo
+
+The all-time snapshot on December 17, 2026 had 111 rated items, with 42 Yes and 69 No answers. Both boards reported **37.8% purchase intent**. The following figures illustrate the release and will change as feedback comes in.
+
+| Measure | Yes group | No group | Interpretation |
+| --- | --- | --- | --- |
+| Positive colour | 35 of 42, 83.3% | 29 of 69, 42% | Colour leads strengths by a 41.3-point gap between groups |
+| Negative colour | 2 of 42, 4.8% | 24 of 69, 34.8% | Colour also leads issues, with a 30-point gap |
+| Too tight or too loose | 13 of 42, 31% | 22 of 69, 31.9% | Only a 0.9-point difference. Fit problems are common in both groups. |
+
+The original report highlighted fit because 54 of the 69 No answers reported some mismatch. Of those 54, 32 were slight and 22 were extreme. The comparison counts only those 22 as negative and checks the rate against the Yes group.
+
+On the [Relaxed Crew Neck Sweatshirt](https://vuthayak.github.io/mse401/#/insights/c/hoodies/sweatshirts/relaxed-crew-sweatshirt?view=compare), all five answers were No. The original fit issue rate was 100%. Two mild mismatches became neutral, leaving three negative ratings out of five, or 60%. Since nobody answered Yes, there is no second group to compare. This product belongs in **Limited feedback**.
 
 ## Scoring and safeguards
 
