@@ -205,7 +205,9 @@ export function AttendantScreen() {
   }, [carts, loadCarts]);
 
   const pending = useMemo(
-    () => requests.filter((r) => r.status === 'pending'),
+    () => requests
+      .filter((r) => r.status === 'pending')
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
     [requests],
   );
 
@@ -231,14 +233,6 @@ export function AttendantScreen() {
     }
     return counts;
   }, [pending]);
-
-  const cartCounts = useMemo(() => {
-    const counts: Record<number, number> = {};
-    for (const cart of carts) {
-      counts[cart.fittingRoom] = cart.items.length;
-    }
-    return counts;
-  }, [carts]);
 
   const occupiedRooms = useMemo(() => {
     return new Set(carts.map((c) => c.fittingRoom));
@@ -330,10 +324,18 @@ export function AttendantScreen() {
     [applyOptimistic, reducedMotion],
   );
 
+  const queueReady = requestsLoaded && !loadError && !unavailable;
   const handleClearRoom = useCallback(
     async (room: number) => {
       const visit = carts.find((c) => c.fittingRoom === room);
       if (!visit) return;
+      const count = roomCounts[room];
+      if (!queueReady || count > 0) {
+        const warning = queueReady
+          ? `Room ${room} has ${count} open request${count === 1 ? '' : 's'}.`
+          : 'Open requests could not be verified.';
+        if (!window.confirm(`${warning} Clear room ${room} and end this visit?`)) return;
+      }
       setClearingRooms((prev) => ({ ...prev, [room]: true }));
       setClearErrors((prev) => {
         const next = { ...prev };
@@ -367,11 +369,10 @@ export function AttendantScreen() {
       setAnnounce(`Cleared cart for fitting room ${room}.`);
       void loadCarts(true);
     },
-    [carts, loadCarts, reducedMotion],
+    [carts, loadCarts, reducedMotion, queueReady, roomCounts],
   );
 
   const pendingCount = pending.length;
-  const queueReady = requestsLoaded && !loadError && !unavailable;
   const cartsReady = cartsLoaded && !cartLoadError && !unavailable;
   const queueSummary = unavailable || loadError
     ? 'Queue unavailable'
@@ -384,7 +385,10 @@ export function AttendantScreen() {
   return (
     <MotionConfig reducedMotion={reducedMotion ? 'always' : 'user'}>
       <div className="app-shell attendant-shell">
-        <a href="#main-content" className="skip-link">
+        <a href="#main-content" className="skip-link" onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
+        }}>
           Skip to main content
         </a>
         <div
@@ -424,7 +428,6 @@ export function AttendantScreen() {
           {queueReady && cartsReady && (
             <RoomStrip
               counts={roomCounts}
-              cartCounts={cartCounts}
               occupiedRooms={occupiedRooms}
               selected={roomFilter}
               onSelect={setRoomFilter}
@@ -434,11 +437,14 @@ export function AttendantScreen() {
 
           <CheckInPanel
             defaultRoom={checkInDefaultRoom}
-            onAssigned={() => {
-              setAnnounce('Cart assigned to fitting room.');
+            occupiedRooms={occupiedRooms}
+            pendingCounts={roomCounts}
+            onAssigned={(room) => {
+              if (roomFilter !== 'all') setRoomFilter(room);
+              setAnnounce(`Cart assigned to fitting room ${room}.`);
               void loadCarts(true);
             }}
-            disabled={!cartsReady}
+            disabled={!cartsReady || !queueReady}
           />
 
           {unavailable && (
@@ -474,36 +480,11 @@ export function AttendantScreen() {
             </p>
           )}
 
-          <section className="attendant-carts" aria-label="Room carts">
-            <h2 className="attendant-section-title">Room carts</h2>
-            {visibleCarts.length === 0 ? cartsReady && (
-              <p className="attendant-empty">
-                No active carts
-                {roomFilter === 'all'
-                  ? ' — all rooms are empty.'
-                  : ` in room ${roomFilter}.`}
-              </p>
-            ) : (
-              <ul className="attendant-carts-list">
-                {visibleCarts.map((cart) => (
-                  <li key={cart.id}>
-                    <RoomCartCard
-                      cart={cart}
-                      now={now}
-                      clearing={Boolean(clearingRooms[cart.fittingRoom])}
-                      error={clearErrors[cart.fittingRoom] ?? null}
-                      onClear={(room) => void handleClearRoom(room)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
           <section
             className="attendant-queue"
             aria-label="Open fitting-room requests"
           >
+            <h2 className="attendant-section-title">Open requests</h2>
             {visiblePending.length === 0 ? queueReady && (
               <p className="attendant-empty">
                 No open requests
@@ -533,6 +514,32 @@ export function AttendantScreen() {
                     />
                   ))}
                 </AnimatePresence>
+              </ul>
+            )}
+          </section>
+
+          <section className="attendant-carts" aria-label="Room carts">
+            <h2 className="attendant-section-title">Room carts</h2>
+            {visibleCarts.length === 0 ? cartsReady && (
+              <p className="attendant-empty">
+                No active carts
+                {roomFilter === 'all'
+                  ? ' — all rooms are empty.'
+                  : ` in room ${roomFilter}.`}
+              </p>
+            ) : (
+              <ul className="attendant-carts-list">
+                {visibleCarts.map((cart) => (
+                  <li key={cart.id}>
+                    <RoomCartCard
+                      cart={cart}
+                      now={now}
+                      clearing={Boolean(clearingRooms[cart.fittingRoom])}
+                      error={clearErrors[cart.fittingRoom] ?? null}
+                      onClear={(room) => void handleClearRoom(room)}
+                    />
+                  </li>
+                ))}
               </ul>
             )}
           </section>

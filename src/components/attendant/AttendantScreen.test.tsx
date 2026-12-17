@@ -64,7 +64,11 @@ beforeEach(() => {
 });
 
 describe('FR-03 (Almost complete) - scan items into room cart', () => {
-  it('assigns staged catalog items to the selected room via assignCart', async () => {
+  it.each([false, true])('assigns staged items safely when room 2 occupied is %s', async (occupied) => {
+    if (occupied) {
+      fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [makeCart({ fittingRoom: 2 })] });
+      fetchRoomRequests.mockResolvedValue({ status: 'ok', requests: [makeRequest({ fittingRoom: 2 })] });
+    }
     const user = userEvent.setup();
     fetchCatalogItems.mockResolvedValue({
       status: 'ok',
@@ -104,17 +108,27 @@ describe('FR-03 (Almost complete) - scan items into room cart', () => {
 
     renderWithProviders(<AttendantScreen />, { route: '/attendant' });
 
-    await user.click(await screen.findByRole('button', { name: /Check in \(dev\)/i }));
-    await screen.findByPlaceholderText(/Search title, brand, color/i);
+    await user.click(await screen.findByRole('button', { name: /Check in items/i }));
+    await screen.findByPlaceholderText(/Search title, brand, colour/i);
 
     const sizeGroup = await screen.findByRole('radiogroup', {
       name: /Sizes for Nike Windrunner Windbreaker/i,
     });
     await user.click(within(sizeGroup).getByRole('radio', { name: 'M' }));
     await user.click(screen.getByRole('button', { name: 'Add' }));
-    await user.click(
-      await screen.findByRole('button', { name: /Assign to room 2/i }),
-    );
+    if (occupied) {
+      expect(screen.getByRole('button', { name: /Assign to room 1/i })).toBeEnabled();
+      await user.click(screen.getByRole('radio', { name: /2 Occupied/i }));
+      const replace = screen.getByRole('button', { name: 'Replace cart in room 2' });
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+      await user.click(replace);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('1 open request'));
+      expect(assignCart).not.toHaveBeenCalled();
+      await user.click(replace);
+      confirm.mockRestore();
+    } else {
+      await user.click(screen.getByRole('button', { name: /Assign to room 2/i }));
+    }
 
     await waitFor(() => {
       expect(assignCart).toHaveBeenCalledWith(
@@ -127,7 +141,7 @@ describe('FR-03 (Almost complete) - scan items into room cart', () => {
   });
 
   it.todo(
-    'accepts real barcode-scanner input instead of the Check in (dev) catalog picker',
+    'accepts real barcode-scanner input instead of the Check in items catalog picker',
   );
 });
 
@@ -247,9 +261,7 @@ describe('FR-09 (Almost complete) - live occupancy status', () => {
     const tablist = await screen.findByRole('tablist', {
       name: 'Fitting rooms',
     });
-    expect(within(tablist).getAllByLabelText(/cart item/i).length).toBeGreaterThan(
-      0,
-    );
+    expect(within(tablist).getAllByText('Occupied')).toHaveLength(2);
 
     const room4 = within(tablist)
       .getAllByRole('tab')
@@ -266,9 +278,45 @@ describe('FR-09 (Almost complete) - live occupancy status', () => {
     });
   });
 
-  it.todo(
-    'labels each room Occupied/Available explicitly and updates within 10 seconds of a state change',
-  );
+  it('updates numbered room occupancy when carts change', async () => {
+    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+    const tabs = within(await screen.findByRole('tablist')).getAllByRole('tab').slice(1);
+    tabs.forEach((tab, index) => expect(tab).toHaveAccessibleName(new RegExp(`^Room ${index + 1} Available`)));
+    fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [makeCart({ fittingRoom: 1 })] });
+    await act(async () => { subscribeToCarts.mock.calls[0][0].onChange(); });
+    expect(tabs[0]).toHaveAccessibleName(/1 Occupied/);
+  });
+
+  it('shows oldest requests before carts and freezes handled wait times', async () => {
+    const requests = [
+      makeRequest({ id: 'new', title: 'New', createdAt: '2026-01-01T10:01:00Z' }),
+      makeRequest({ id: 'old', title: 'Old', createdAt: '2026-01-01T10:00:00Z' }),
+      makeRequest({ id: 'done', status: 'fulfilled', createdAt: '2026-01-01T10:00:00Z', fulfilledAt: '2026-01-01T10:05:00Z' }),
+    ];
+    fetchRoomRequests.mockResolvedValue({ status: 'ok', requests });
+    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+    const queue = await screen.findByRole('region', { name: 'Open fitting-room requests' });
+    expect((await within(queue).findAllByRole('listitem'))[0]).toHaveTextContent('Old');
+    const carts = screen.getByRole('region', { name: 'Room carts' });
+    expect(queue.compareDocumentPosition(carts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Waited 5 min')).toBeVisible();
+  });
+
+  it('asks before clearing a visit with open requests', async () => {
+    const user = userEvent.setup();
+    const cart = makeCart({ fittingRoom: 2 });
+    fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [cart] });
+    fetchRoomRequests.mockResolvedValue({ status: 'ok', requests: [makeRequest({ fittingRoom: 2 })] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+    const clear = await screen.findByRole('button', { name: 'Clear room' });
+    await user.click(clear);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('1 open request'));
+    expect(clearRoomCart).not.toHaveBeenCalled();
+    await user.click(clear);
+    expect(clearRoomCart).toHaveBeenCalledWith(cart.id);
+    confirm.mockRestore();
+  });
 });
 
 describe('Current time in the fitting room', () => {

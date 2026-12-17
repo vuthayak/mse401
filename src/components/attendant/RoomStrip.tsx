@@ -9,10 +9,7 @@ interface RoomStripProps {
   selected: RoomFilter;
   onSelect: (room: RoomFilter) => void;
   reducedMotion: boolean;
-  /** Rooms with an active cart (shows a subtle occupied indicator). */
-  occupiedRooms?: ReadonlySet<number>;
-  /** Optional per-room cart item counts; falls back to a dot when occupied. */
-  cartCounts?: Record<number, number>;
+  occupiedRooms: ReadonlySet<number>;
 }
 
 const ROOMS = Array.from(
@@ -26,13 +23,7 @@ export function RoomStrip({
   onSelect,
   reducedMotion,
   occupiedRooms,
-  cartCounts,
 }: RoomStripProps) {
-  const cartOccupiedTotal = ROOMS.reduce((sum, r) => {
-    if (cartCounts) return sum + (cartCounts[r] ?? 0);
-    return sum + (occupiedRooms?.has(r) ? 1 : 0);
-  }, 0);
-
   return (
     <div className="attendant-room-strip" role="tablist" aria-label="Fitting rooms">
       <button
@@ -54,29 +45,20 @@ export function RoomStrip({
         )}
         <span className="attendant-room-tile-label">All</span>
         <span className="attendant-room-tile-count">
-          {ROOMS.reduce((sum, r) => sum + (counts[r] ?? 0), 0)}
+          {ROOMS.reduce((sum, r) => sum + (counts[r] ?? 0), 0)} open
         </span>
-        {cartOccupiedTotal > 0 && (
-          <span
-            className="attendant-room-cart-badge"
-            aria-label={`${cartOccupiedTotal} cart item${cartOccupiedTotal === 1 ? '' : 's'} across rooms`}
-          >
-            {cartCounts ? cartOccupiedTotal : '●'}
-          </span>
-        )}
       </button>
 
       {ROOMS.map((room) => {
         const count = counts[room] ?? 0;
         const isSelected = selected === room;
-        const cartCount = cartCounts?.[room] ?? 0;
-        const occupied =
-          cartCount > 0 || (occupiedRooms?.has(room) ?? false);
+        const occupied = occupiedRooms.has(room);
         return (
           <button
             key={room}
             type="button"
             role="tab"
+            aria-label={`Room ${room} ${occupied ? 'Occupied' : 'Available'}, ${count} open requests`}
             aria-selected={isSelected}
             className={[
               'attendant-room-tile',
@@ -99,21 +81,12 @@ export function RoomStrip({
               <span className="attendant-room-pill" />
             )}
             <span className="attendant-room-tile-num">{room}</span>
-            <span className="attendant-room-tile-count">
-              {count === 0 ? (occupied ? 'In use' : 'Clear') : count}
+            <span className="attendant-room-occupancy">
+              {occupied ? 'Occupied' : 'Available'}
             </span>
-            {occupied && (
-              <span
-                className="attendant-room-cart-badge"
-                aria-label={
-                  cartCount > 0
-                    ? `${cartCount} cart item${cartCount === 1 ? '' : 's'}`
-                    : 'Cart occupied'
-                }
-              >
-                {cartCount > 0 ? cartCount : '●'}
-              </span>
-            )}
+            <span className="attendant-room-tile-count">
+              {count} open
+            </span>
           </button>
         );
       })}

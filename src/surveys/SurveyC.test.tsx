@@ -142,22 +142,17 @@ const recommendationResult = {
 async function acknowledgePrivacy(
   user: ReturnType<typeof userEvent.setup>,
 ) {
-  await user.click(
-    screen.getByLabelText(
-      /I understand this survey collects anonymous product feedback only/i,
-    ),
-  );
-  await user.click(screen.getByRole('button', { name: 'Continue to survey' }));
+  await user.click(screen.getByRole('button', { name: 'I understand, show my items' }));
   expect(await screen.findByText('Your items')).toBeInTheDocument();
 }
 
 async function rateAllAxes(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Fabric: love it' }));
-  await user.click(screen.getByRole('button', { name: 'Fit: just right' }));
+  await user.click(screen.getByRole('button', { name: 'Fabric: Love it' }));
+  await user.click(screen.getByRole('button', { name: 'Fit: Just right' }));
   await user.click(
-    screen.getByRole('button', { name: 'Colour: love the colour' }),
+    screen.getByRole('button', { name: 'Colour: Love it' }),
   );
-  await user.click(screen.getByRole('button', { name: 'Price: great value' }));
+  await user.click(screen.getByRole('button', { name: 'Price: Great value' }));
 }
 
 async function selectItemAndRate(
@@ -168,11 +163,10 @@ async function selectItemAndRate(
     screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }),
   );
   expect(
-    await screen.findByText('Rate each attribute for this product'),
+    await screen.findByText('How was this item?'),
   ).toBeInTheDocument();
   await rateAllAxes(user);
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(await screen.findByText('Your Decision')).toBeInTheDocument();
+  expect(await screen.findByText('Do you plan to buy this item today?')).toBeInTheDocument();
 }
 
 function pendingSave() {
@@ -259,20 +253,20 @@ describe('NFR-01 (Built) - privacy gate and anonymous session', () => {
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
 
     expect(
-      screen.getByRole('heading', { name: 'Fitting Room Survey' }),
+      screen.getByRole('heading', { name: 'Before you start' }),
     ).toBeInTheDocument();
     expect(screen.queryByText('Your items')).not.toBeInTheDocument();
 
     await acknowledgePrivacy(user);
     expect(screen.getByText('Your items')).toBeInTheDocument();
     expect(
-      screen.getByText('Anonymous session — no personal data collected'),
+      screen.getByText('Fitting room 2'),
     ).toBeInTheDocument();
   });
 });
 
 describe('FR-04a (Survey MVP built) - rate item attributes', () => {
-  it('requires fabric, fit, colour, and price before Continue is enabled', async () => {
+  it('requires fabric, fit, colour, and price before either answer is enabled', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await acknowledgePrivacy(user);
@@ -280,14 +274,19 @@ describe('FR-04a (Survey MVP built) - rate item attributes', () => {
       screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }),
     );
 
-    const continueBtn = await screen.findByRole('button', { name: 'Continue' });
-    expect(continueBtn).toBeDisabled();
+    const yesBtn = await screen.findByRole('button', { name: 'Yes' });
+    expect(yesBtn).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { pressed: false })).toHaveLength(20);
+    expect(screen.getByText('$120.00 CAD')).toBeInTheDocument();
     expect(screen.getByText(/Rate Fabric/i)).toBeInTheDocument();
 
     await rateAllAxes(user);
-    expect(continueBtn).toBeEnabled();
+    expect(yesBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'No' })).toBeEnabled();
+    expect(fetchRecommendations).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/All attributes rated\. Continue to your purchase decision/i),
+      screen.getByText(/Choose Yes or No to submit your feedback/i),
     ).toBeInTheDocument();
   });
 });
@@ -299,7 +298,7 @@ describe('FR-04b (Survey MVP built) - capture purchase intent', () => {
     await selectItemAndRate(user);
 
     await user.click(
-      screen.getByRole('button', { name: 'I plan on purchasing' }),
+      screen.getByRole('button', { name: 'Yes' }),
     );
 
     await waitFor(() => {
@@ -327,7 +326,7 @@ describe('FR-01a (Built) - dislike/rejection triggers recommendations', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
@@ -335,7 +334,7 @@ describe('FR-01a (Built) - dislike/rejection triggers recommendations', () => {
       expect(fetchRecommendations).toHaveBeenCalled();
     });
     expect(
-      await screen.findByText(/We found something you might like/i),
+      await screen.findByText(/You might also like/i),
     ).toBeInTheDocument();
   });
 });
@@ -347,7 +346,7 @@ describe('FR-01b (MVP built) - up to 3 recommendations', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
@@ -377,7 +376,7 @@ describe('FR-01c (Almost complete) - in-stock recommendations only', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
@@ -394,7 +393,7 @@ describe('FR-01c (Almost complete) - in-stock recommendations only', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
@@ -413,16 +412,14 @@ describe('FR-01d (MVP built) - display recommendations on tablet', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
     expect(
-      await screen.findByText(/We found something you might like/i),
+      await screen.findByText(/You might also like/i),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('progressbar', { name: 'Survey progress' }),
-    ).toHaveAttribute('aria-valuenow', '3');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 });
 
@@ -489,7 +486,7 @@ describe('FR-07 (Almost complete) - request a different size', () => {
     await selectItemAndRate(user);
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
@@ -517,13 +514,36 @@ describe('FR-07 (Almost complete) - request a different size', () => {
     });
   });
 
-  it.todo(
-    'shows an on-screen confirmation once the attendant acknowledges the size request',
-  );
+  it('sends directly from the cart, keeps the receipt on return and protects open deliveries', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SurveyC />, { route: '/survey-c?room=2' });
+    await acknowledgePrivacy(user);
+    expect(screen.queryByText('All views')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Another size' }));
+    await user.click(await screen.findByRole('button', { name: 'Request S' }));
+    expect(persistItemRequest).toHaveBeenCalledExactlyOnceWith({
+      sessionToken: 'anon-session-token', sourceSurveyItemId: 'nike-windrunner-black-m',
+      fittingRoom: 2, variationId: 'nike-windrunner-black-s', size: 'S', requestKind: 'size_swap',
+    });
+    expect(persistSurveyCResponse).not.toHaveBeenCalled();
+    expect(cartHook.markItemStatus).not.toHaveBeenCalled();
+    expect(fetchRecommendations).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /Give feedback on Nike/i }));
+    await user.click(screen.getByRole('button', { name: 'Back to your items' }));
+    expect(await screen.findByText(/Size S requested. Waiting for staff/i)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: "I'm done" }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('One request is still waiting');
+    expect(cartHook.finish).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Keep waiting' }));
+    expect(screen.queryByText('End visit')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: "I'm done" }));
+    await user.click(screen.getByRole('button', { name: 'End visit' }));
+    expect(cartHook.finish).toHaveBeenCalledOnce();
+  });
 });
 
 describe('NFR-04 (Built) - accessible survey controls', () => {
-  it('exposes progressbar and aria-pressed scale options', async () => {
+  it('exposes editable ratings and allows leaving without submitting', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await acknowledgePrivacy(user);
@@ -531,18 +551,24 @@ describe('NFR-04 (Built) - accessible survey controls', () => {
       screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }),
     );
 
-    const progress = await screen.findByRole('progressbar', {
-      name: 'Survey progress',
-    });
-    expect(progress).toHaveAttribute('aria-valuenow', '1');
-
-    const fabric = screen.getByRole('button', { name: 'Fabric: love it' });
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByText('Just right')).toBeVisible();
+    const fabric = screen.getByRole('button', { name: 'Fabric: Love it' });
     expect(fabric).toHaveAttribute('aria-pressed', 'false');
     await user.click(fabric);
     expect(fabric).toHaveAttribute('aria-pressed', 'true');
 
-    const continueBtn = screen.getByRole('button', { name: 'Continue' });
-    expect(continueBtn).toHaveAttribute('aria-describedby');
+    const yesBtn = screen.getByRole('button', { name: 'Yes' });
+    expect(yesBtn).toHaveAttribute('aria-describedby');
+    await rateAllAxes(user);
+    await user.click(screen.getByRole('button', { name: 'Fabric: Neutral' }));
+    expect(fabric).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: 'Back to your items' }));
+    expect(await screen.findByText('Your items')).toBeInTheDocument();
+    expect(persistSurveyCResponse).not.toHaveBeenCalled();
+    expect(fetchRecommendations).not.toHaveBeenCalled();
+    expect(cartHook.markItemStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -552,11 +578,11 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     const finish = pendingSave();
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: /give me recommendations/i }));
+    await user.click(screen.getByRole('button', { name: 'No' }));
 
     expect(await screen.findByText('Option 1')).toBeInTheDocument();
     expect(screen.getByText('Need a different size?')).toBeInTheDocument();
-    expect(screen.getByText('Saving response…')).toBeInTheDocument();
+    expect(screen.getByText('Saving your feedback…')).toBeInTheDocument();
     const done = screen.getByRole('button', { name: 'Done with this item' });
     expect(done).toBeDisabled();
     expect(cartHook.markItemStatus).not.toHaveBeenCalled();
@@ -572,14 +598,14 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistSurveyCResponse.mockResolvedValueOnce({ status });
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'I plan on purchasing' }));
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText(/saved/i)).not.toBeInTheDocument();
     expect(cartHook.markItemStatus).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Back to ratings' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Fabric: Love it' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back to your items' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /give me recommendations/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Retry save' }));
 
     expect(await screen.findByText('Your items')).toBeInTheDocument();
@@ -593,7 +619,7 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     cartHook.markItemStatus.mockResolvedValueOnce(false);
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'I plan on purchasing' }));
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not update your item');
     await user.click(screen.getByRole('button', { name: 'Retry save' }));
     expect(await screen.findByText('Your items')).toBeInTheDocument();
@@ -606,10 +632,10 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     const finish = pendingSave();
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: /give me recommendations/i }));
+    await user.click(screen.getByRole('button', { name: 'No' }));
     cartHook.status = 'error';
     view.rerender(<SurveyC />);
-    expect(screen.getByText('Saving response…')).toBeInTheDocument();
+    expect(screen.getByText('Saving your feedback…')).toBeInTheDocument();
 
     cartHook.cart = makeCart({ id: 'cart-2' });
     cartHook.status = 'ready';
@@ -630,11 +656,11 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistItemRequest.mockResolvedValueOnce({ status: 'skipped', reason: 'not_configured' });
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: /give me recommendations/i }));
+    await user.click(screen.getByRole('button', { name: 'No' }));
     expect(await screen.findByText('No alternatives available')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Request size S of Nike/i }));
     expect(await screen.findByText('Try again')).toBeInTheDocument();
-    expect(screen.queryByText('Requested to your room')).not.toBeInTheDocument();
+    expect(screen.queryByText('Request sent')).not.toBeInTheDocument();
   });
 
   it('disables retry while offline and recovers on retry after a failed save', async () => {
@@ -648,12 +674,12 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'I plan on not purchasing, give me recommendations',
+        name: 'No',
       }),
     );
 
     expect(
-      await screen.findByText(/Could not save to database/i),
+      await screen.findByText(/Could not save your feedback/i),
     ).toBeInTheDocument();
 
     isOnline.mockReturnValue(false);
@@ -688,14 +714,14 @@ describe('NFR-07 - preserve ratings through interruptions', () => {
     persistSurveyCResponse.mockRejectedValueOnce(new Error('Offline'));
     const view = renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await selectItemAndRate(user);
-    await user.click(screen.getByRole('button', { name: 'I plan on purchasing' }));
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     view.unmount();
 
     renderWithProviders(<SurveyC />, { route: '/survey-c' });
     await acknowledgePrivacy(user);
     await user.click(screen.getByRole('button', { name: /Nike Windrunner Windbreaker/i }));
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Retry save' })).not.toBeInTheDocument();
     expect(persistSurveyCResponse).toHaveBeenCalledOnce();
   });

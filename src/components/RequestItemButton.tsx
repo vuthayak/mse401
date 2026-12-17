@@ -7,6 +7,7 @@ interface RequestItemButtonProps {
   label: string;
   /** Visible label when idle; defaults to "Request this item". */
   idleLabel?: string;
+  doneLabel?: string;
   className?: string;
   disabled?: boolean;
 }
@@ -23,6 +24,7 @@ export function RequestItemButton({
   onClick,
   label,
   idleLabel = 'Request this item',
+  doneLabel,
   className = '',
   disabled = false,
 }: RequestItemButtonProps) {
@@ -47,7 +49,7 @@ export function RequestItemButton({
       disabled={disabled || isBusy || isDone}
       onClick={onClick}
     >
-      {visibleLabel(status, idleLabel)}
+      {isDone && doneLabel ? doneLabel : visibleLabel(status, idleLabel)}
     </button>
   );
 }

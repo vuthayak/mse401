@@ -20,7 +20,7 @@ export interface UseFittingRoomCartResult {
   reload: () => void;
   markItemStatus: (itemId: string, status: CartItemStatus) => Promise<boolean>;
   finish: () => Promise<boolean>;
-  touchActivity: () => void;
+  touchActivity: (immediate?: boolean) => void;
 }
 
 const TOUCH_DEBOUNCE_MS = 2_000;
@@ -150,14 +150,21 @@ export function useFittingRoomCart(fittingRoom: number): UseFittingRoomCartResul
     return false;
   }, [applyCart, reload]);
 
-  const touchActivity = useCallback(() => {
+  const touchActivity = useCallback((immediate = false) => {
     const id = cartId.current;
     if (!id) return;
     clearTimeout(touchTimer.current);
+    if (immediate) {
+      // The shopper may only have seconds left on the idle warning.
+      void touchCartActivity(id).then(() => {
+        if (cartId.current === id) reload();
+      });
+      return;
+    }
     touchTimer.current = setTimeout(() => {
       if (cartId.current === id) void touchCartActivity(id);
     }, TOUCH_DEBOUNCE_MS);
-  }, []);
+  }, [reload]);
 
   return { cart, status, error, reload, markItemStatus, finish, touchActivity };
 }

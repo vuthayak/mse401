@@ -46,7 +46,11 @@ export function RequestCard({
   mode = 'pending',
   onUndo,
 }: RequestCardProps) {
-  const waiting = formatWaiting(now - Date.parse(request.createdAt));
+  const end = mode === 'pending' ? now : Date.parse(request.fulfilledAt ?? '');
+  const elapsed = end - Date.parse(request.createdAt);
+  const waiting = mode === 'pending' ? formatWaiting(elapsed)
+    : !Number.isFinite(elapsed) ? null
+    : elapsed < 60_000 ? 'Waited under 1 min' : `Waited ${formatWaiting(elapsed)}`;
   const imageUrl = catalogImageUrl(request.imagePath);
 
   const exitX =
@@ -84,9 +88,11 @@ export function RequestCard({
         <div className="attendant-card-body">
           <div className="attendant-card-top">
             <p className="attendant-card-room">Room {request.fittingRoom}</p>
-            <p className="attendant-card-wait" aria-label={`Waiting ${waiting}`}>
-              {waiting}
-            </p>
+            {waiting && (
+              <p className="attendant-card-wait">
+                {mode === 'pending' && waiting !== 'just now' ? `Waiting ${waiting}` : waiting}
+              </p>
+            )}
           </div>
           <h3 className="attendant-card-title">{request.title}</h3>
           <p className="attendant-card-meta">
@@ -101,7 +107,7 @@ export function RequestCard({
               </span>
             )}
           </div>
-          {request.sourceTitle && (
+          {request.sourceTitle && request.sourceTitle !== request.title && (
             <p className="attendant-card-source">
               Tried on {request.sourceTitle}
             </p>

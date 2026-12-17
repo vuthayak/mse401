@@ -1,14 +1,8 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { assignCart } from '../../lib/carts';
-import {
-  fetchCatalogItems,
-  type CatalogColourway,
-} from '../../lib/catalogItems';
-import {
-  FITTING_ROOM_MAX,
-  FITTING_ROOM_MIN,
-} from '../../lib/fittingRoom';
+import { fetchCatalogItems, type CatalogColourway } from '../../lib/catalogItems';
+import { FITTING_ROOM_MAX, FITTING_ROOM_MIN } from '../../lib/fittingRoom';
 import { SPRING, SPRING_BOUNCE, usePrefersReducedMotion } from '../../lib/motion';
 import { catalogImageUrl } from '../../lib/catalogImage';
 
@@ -24,7 +18,9 @@ interface StagingItem {
 
 interface CheckInPanelProps {
   defaultRoom: number;
-  onAssigned: () => void;
+  occupiedRooms: ReadonlySet<number>;
+  pendingCounts: Record<number, number>;
+  onAssigned: (room: number) => void;
   disabled?: boolean;
 }
 
@@ -33,12 +29,10 @@ const ROOMS = Array.from(
   (_, i) => FITTING_ROOM_MIN + i,
 );
 
-function clampRoom(room: number): number {
-  return Math.min(FITTING_ROOM_MAX, Math.max(FITTING_ROOM_MIN, room));
-}
-
 export function CheckInPanel({
   defaultRoom,
+  occupiedRooms,
+  pendingCounts,
   onAssigned,
   disabled = false,
 }: CheckInPanelProps) {
@@ -46,20 +40,20 @@ export function CheckInPanel({
   const roomGroupId = useId();
   const roomLayoutId = `attendant-checkin-room-pill-${roomGroupId}`;
   const [open, setOpen] = useState(false);
-  const [targetRoom, setTargetRoom] = useState(() => clampRoom(defaultRoom));
+  const [selectedRoom, setSelectedRoom] = useState<number | null>(null);
+  const available = (room: number) => !occupiedRooms.has(room) && !pendingCounts[room];
+  const targetRoom = selectedRoom ?? (available(defaultRoom) ? defaultRoom : ROOMS.find(available));
   const [query, setQuery] = useState('');
   const [colourways, setColourways] = useState<CatalogColourway[]>([]);
-  const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>(
-    {},
-  );
+  const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
   const [staging, setStaging] = useState<StagingItem[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [assigning, setAssigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setTargetRoom(clampRoom(defaultRoom));
-  }, [defaultRoom]);
+    if (!open && staging.length === 0) setSelectedRoom(null);
+  }, [defaultRoom, open, staging.length]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,15 +78,6 @@ export function CheckInPanel({
       }
 
       setColourways(outcome.colourways);
-      setSelectedSizes((prev) => {
-        const next = { ...prev };
-        for (const cw of outcome.colourways) {
-          if (!next[cw.key] && cw.sizes[0]) {
-            next[cw.key] = cw.sizes[0].variationId;
-          }
-        }
-        return next;
-      });
       setLoadingCatalog(false);
     })();
 
@@ -109,10 +94,12 @@ export function CheckInPanel({
   }, [colourways, query]);
 
   const addToStaging = (cw: CatalogColourway) => {
-    const variationId = selectedSizes[cw.key] ?? cw.sizes[0]?.variationId;
+    const variationId =
+      selectedSizes[cw.key] ?? (cw.sizes.length === 1 ? cw.sizes[0].variationId : undefined);
     const variation = cw.sizes.find((s) => s.variationId === variationId);
     if (!variation) return;
 
+    if (targetRoom) setSelectedRoom(targetRoom);
     setStaging((prev) => {
       if (prev.some((item) => item.variationId === variation.variationId)) {
         return prev;
@@ -138,7 +125,19 @@ export function CheckInPanel({
   };
 
   const assign = async () => {
-    if (staging.length === 0 || assigning || disabled) return;
+    if (!targetRoom || staging.length === 0 || assigning || disabled) return;
+    if (!available(targetRoom)) {
+      const count = pendingCounts[targetRoom] ?? 0;
+      const action = occupiedRooms.has(targetRoom)
+        ? 'Replace the current cart and end the existing visit?'
+        : 'Assign a new cart anyway?';
+      if (
+        !window.confirm(
+          `Room ${targetRoom} has ${count} open request${count === 1 ? '' : 's'}. ${action}`,
+        )
+      )
+        return;
+    }
 
     setAssigning(true);
     setError(null);
@@ -161,7 +160,11 @@ export function CheckInPanel({
     }
 
     setStaging([]);
-    onAssigned();
+    setSelectedSizes({});
+    setQuery('');
+    setOpen(false);
+    setSelectedRoom(null);
+    onAssigned(targetRoom);
   };
 
   return (
@@ -173,7 +176,7 @@ export function CheckInPanel({
         disabled={disabled && !open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span>Check in (dev)</span>
+        <span>Check in items</span>
         <span className="attendant-checkin-chevron" aria-hidden="true">
           {open ? '−' : '+'}
         </span>
@@ -183,17 +186,9 @@ export function CheckInPanel({
         {open && (
           <motion.div
             className="attendant-checkin-body"
-            initial={
-              reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }
-            }
-            animate={
-              reducedMotion
-                ? { opacity: 1 }
-                : { opacity: 1, height: 'auto' }
-            }
-            exit={
-              reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }
-            }
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
             transition={SPRING}
           >
             <div className="attendant-checkin-inner">
@@ -209,10 +204,11 @@ export function CheckInPanel({
                       key={room}
                       type="button"
                       role="radio"
+                      aria-label={`Room ${room} ${occupiedRooms.has(room) ? 'Occupied' : 'Available'}`}
                       aria-checked={active}
                       className={`attendant-checkin-room${active ? ' attendant-checkin-room--active' : ''}`}
                       disabled={disabled || assigning}
-                      onClick={() => setTargetRoom(room)}
+                      onClick={() => setSelectedRoom(room)}
                     >
                       {active && !reducedMotion && (
                         <motion.span
@@ -221,11 +217,10 @@ export function CheckInPanel({
                           transition={SPRING_BOUNCE}
                         />
                       )}
-                      {active && reducedMotion && (
-                        <span className="attendant-checkin-room-pill" />
-                      )}
+                      {active && reducedMotion && <span className="attendant-checkin-room-pill" />}
                       <span className="attendant-checkin-room-label">
                         {room}
+                        <small>{occupiedRooms.has(room) ? 'Occupied' : 'Available'}</small>
                       </span>
                     </button>
                   );
@@ -237,7 +232,7 @@ export function CheckInPanel({
                 <input
                   type="search"
                   className="attendant-checkin-search"
-                  placeholder="Search title, brand, color…"
+                  placeholder="Search title, brand, colour…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   disabled={disabled || loadingCatalog}
@@ -252,7 +247,9 @@ export function CheckInPanel({
                 <ul className="attendant-checkin-catalog">
                   {filtered.map((cw) => {
                     const selectedId =
-                      selectedSizes[cw.key] ?? cw.sizes[0]?.variationId;
+                      selectedSizes[cw.key] ??
+                      (cw.sizes.length === 1 ? cw.sizes[0].variationId : undefined);
+                    const added = staging.some((item) => item.variationId === selectedId);
                     const imageUrl = catalogImageUrl(cw.imagePath);
                     return (
                       <li key={cw.key} className="attendant-checkin-row">
@@ -265,9 +262,7 @@ export function CheckInPanel({
                           loading="lazy"
                         />
                         <div className="attendant-checkin-row-body">
-                          <p className="attendant-checkin-row-title">
-                            {cw.title}
-                          </p>
+                          <p className="attendant-checkin-row-title">{cw.title}</p>
                           <p className="attendant-checkin-row-meta">
                             {cw.brand} · {cw.colorLabel}
                           </p>
@@ -302,10 +297,10 @@ export function CheckInPanel({
                         <button
                           type="button"
                           className="attendant-checkin-add"
-                          disabled={disabled || assigning || !selectedId}
+                          disabled={disabled || assigning || !selectedId || added}
                           onClick={() => addToStaging(cw)}
                         >
-                          Add
+                          {added ? 'Added' : 'Add'}
                         </button>
                       </li>
                     );
@@ -313,11 +308,14 @@ export function CheckInPanel({
                 </ul>
               )}
 
-              {staging.length > 0 && (
+              <div className="attendant-checkin-review">
                 <div className="attendant-checkin-staging">
                   <h3 className="attendant-checkin-staging-title">
-                    Staging ({staging.length})
+                    Selected items ({staging.length})
                   </h3>
+                  {staging.length === 0 && (
+                    <p className="attendant-checkin-hint">Choose a size and tap Add.</p>
+                  )}
                   <ul className="attendant-checkin-staging-list">
                     <AnimatePresence initial={false}>
                       {staging.map((item) => (
@@ -325,17 +323,9 @@ export function CheckInPanel({
                           key={item.variationId}
                           className="attendant-checkin-staging-item"
                           layout={!reducedMotion}
-                          initial={
-                            reducedMotion
-                              ? { opacity: 0 }
-                              : { opacity: 0, y: 6 }
-                          }
+                          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={
-                            reducedMotion
-                              ? { opacity: 0 }
-                              : { opacity: 0, y: -4 }
-                          }
+                          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                           transition={SPRING}
                         >
                           <img
@@ -347,9 +337,7 @@ export function CheckInPanel({
                             loading="lazy"
                           />
                           <div className="attendant-checkin-staging-body">
-                            <p className="attendant-checkin-row-title">
-                              {item.title}
-                            </p>
+                            <p className="attendant-checkin-row-title">{item.title}</p>
                             <p className="attendant-checkin-row-meta">
                               {item.brand} · {item.colorLabel} · {item.size}
                             </p>
@@ -368,27 +356,31 @@ export function CheckInPanel({
                     </AnimatePresence>
                   </ul>
                 </div>
-              )}
 
-              {error && (
-                <p className="attendant-checkin-error" role="alert">
-                  {error}
-                </p>
-              )}
+                {error && (
+                  <p className="attendant-checkin-error" role="alert">
+                    {error}
+                  </p>
+                )}
 
-              <button
-                type="button"
-                className="attendant-action attendant-action--deliver attendant-checkin-assign"
-                disabled={
-                  disabled || assigning || staging.length === 0 || loadingCatalog
-                }
-                aria-busy={assigning || undefined}
-                onClick={() => void assign()}
-              >
-                {assigning
-                  ? 'Assigning…'
-                  : `Assign to room ${targetRoom}`}
-              </button>
+                <button
+                  type="button"
+                  className="attendant-action attendant-action--deliver attendant-checkin-assign"
+                  disabled={
+                    !targetRoom || disabled || assigning || staging.length === 0 || loadingCatalog
+                  }
+                  aria-busy={assigning || undefined}
+                  onClick={() => void assign()}
+                >
+                  {assigning
+                    ? 'Assigning…'
+                    : !targetRoom
+                      ? 'Choose a room'
+                      : occupiedRooms.has(targetRoom)
+                        ? `Replace cart in room ${targetRoom}`
+                        : `Assign to room ${targetRoom}`}
+                </button>
+              </div>
             </div>
           </motion.div>
         )}

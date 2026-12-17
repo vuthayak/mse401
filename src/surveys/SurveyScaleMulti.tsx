@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { VisitTimeout } from '../components/VisitTimeout';
+import { useVisitRequests } from '../lib/useVisitRequests';
 import { CartItemSelection } from '../components/CartItemSelection';
 import { CartWaiting } from '../components/CartWaiting';
 import { ProductHeader } from '../components/ProductHeader';
@@ -13,7 +14,6 @@ import { SaveStatus, type SaveOutcome } from '../components/SaveStatus';
 import { ScaleAxisPanel } from '../components/ScaleAxisPanel';
 import type { CartItem } from '../lib/carts';
 import { fetchSizeOptions } from '../lib/fetchSizeOptions';
-import { getFittingRoom } from '../lib/fittingRoom';
 import { persistSurveyCResponse } from '../lib/persistSurvey';
 import { fetchRecommendations } from '../lib/recommendItem';
 import { resetSession } from '../lib/session';
@@ -21,9 +21,6 @@ import { useFittingRoomCart } from '../lib/useFittingRoomCart';
 import { isOnline } from '../lib/withRetry';
 import {
   SURVEY_A_AXES,
-  INTENT_STEM,
-  INTENT_LABEL_PURCHASE,
-  INTENT_LABEL_LEAVE,
   cartItemToTryOnItem,
   isScaleRatingsComplete,
   type AttributeKey,
@@ -34,39 +31,17 @@ import {
   type TryOnItem,
 } from '../types/survey';
 
-type SurveyStep =
-  | 'waiting'
-  | 'items'
-  | 'ratings'
-  | 'intent'
-  | 'result'
-  | 'visit-complete';
-
-const TOTAL_PROGRESS_STEPS = 3;
+type SurveyStep = 'waiting' | 'items' | 'ratings' | 'result' | 'visit-complete';
 
 interface SurveyScaleMultiProps {
   onNewVisit: () => void;
-  pageBackground: string;
-  cardBackground: string;
-  cardBorder: string;
-  stickyBarClass: string;
-  itemSelectionVariant: 'clinical' | 'warm';
-  productHeaderVariant: 'clinical' | 'warm';
-  recommenderVariant: 'clinical' | 'warm';
-}
-
-function progressValue(step: SurveyStep): number {
-  if (step === 'ratings') return 1;
-  if (step === 'intent') return 2;
-  if (step === 'result') return 3;
-  return 0;
+  fittingRoom: number;
 }
 
 function stepTitle(step: SurveyStep, showingRecommender: boolean): string {
   if (step === 'waiting') return 'Waiting for items — Survey';
   if (step === 'items') return 'Your items — Survey';
   if (step === 'ratings') return 'Rate attributes — Survey';
-  if (step === 'intent') return 'Your decision — Survey';
   if (step === 'visit-complete') return 'Visit complete — Survey';
   if (showingRecommender) return 'Recommendation — Survey';
   return 'Survey complete — Survey';
@@ -75,37 +50,25 @@ function stepTitle(step: SurveyStep, showingRecommender: boolean): string {
 function stepAnnouncement(step: SurveyStep, showingRecommender: boolean): string {
   if (step === 'waiting') return 'Waiting for your items';
   if (step === 'items') return 'Select an item from your cart';
-  if (step === 'ratings') return 'Step 1 of 3: Rate each attribute for this product';
-  if (step === 'intent') return 'Step 2 of 3: Your purchase decision';
+  if (step === 'ratings') return 'Rate this item';
   if (step === 'visit-complete') return 'Visit complete. Thank you.';
-  if (showingRecommender) return 'Step 3 of 3: Recommendation';
-  return 'Step 3 of 3: Survey complete';
+  if (showingRecommender) return 'Recommendation';
+  return 'Survey complete';
 }
 
 function formatMissingHelp(missingLabels: string[]): string {
   if (missingLabels.length === 0) {
-    return 'All attributes rated. Continue to your purchase decision.';
+    return 'Choose Yes or No to submit your feedback.';
   }
   if (missingLabels.length === 1) {
-    return `Rate ${missingLabels[0]} to continue.`;
+    return `Rate ${missingLabels[0]} before answering.`;
   }
   const head = missingLabels.slice(0, -1).join(', ');
   const last = missingLabels[missingLabels.length - 1];
-  return `Rate ${head} and ${last} to continue.`;
+  return `Rate ${head} and ${last} before answering.`;
 }
 
-export function SurveyScaleMulti({
-  onNewVisit,
-  pageBackground,
-  cardBackground,
-  cardBorder,
-  stickyBarClass,
-  itemSelectionVariant,
-  productHeaderVariant,
-  recommenderVariant,
-}: SurveyScaleMultiProps) {
-  const [searchParams] = useSearchParams();
-  const fittingRoom = getFittingRoom(searchParams);
+export function SurveyScaleMulti({ onNewVisit, fittingRoom }: SurveyScaleMultiProps) {
   const {
     cart,
     status: cartStatus,
@@ -116,6 +79,7 @@ export function SurveyScaleMulti({
     touchActivity,
   } = useFittingRoomCart(fittingRoom);
 
+  const { requests, trackRequest, unchecked } = useVisitRequests(cart?.sessionToken);
   const [step, setStep] = useState<SurveyStep>('waiting');
   const [selection, setSelection] = useState<{
     cartId: string;
@@ -138,25 +102,21 @@ export function SurveyScaleMulti({
     status: 'loading',
   });
   const stepHeadingRef = useRef<HTMLElement | null>(null);
-  const prevRatingsComplete = useRef(false);
   const activeCartId = useRef<string | null>(null);
   // One lifetime for this item's save, retries, alternatives and size lookup.
   const itemRequest = useRef<AbortController | null>(null);
 
   const ratingsComplete = isScaleRatingsComplete(ratings);
-  const missingLabels = SURVEY_A_AXES.filter(
-    (axis) => ratings[axis.key] === undefined,
-  ).map((axis) => axis.label);
-  const continueHelpId = 'continue-ratings-help';
-  const progressNow = progressValue(step);
+  const missingLabels = SURVEY_A_AXES.filter((axis) => ratings[axis.key] === undefined).map(
+    (axis) => axis.label,
+  );
   const showingRecommender = recommender !== null;
   const cartActive =
     cart?.fittingRoom === fittingRoom &&
     cart.items.length > 0 &&
     cartStatus !== 'empty' &&
     cartStatus !== 'unavailable';
-  const pendingItems =
-    cart?.items.filter((item) => item.status === 'pending') ?? [];
+  const pendingItems = cart?.items.filter((item) => item.status === 'pending') ?? [];
 
   const clearItemFlow = () => {
     itemRequest.current?.abort();
@@ -212,17 +172,11 @@ export function SurveyScaleMulti({
 
   useEffect(() => {
     setStatusMessage(stepAnnouncement(step, showingRecommender));
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       stepHeadingRef.current?.focus();
     });
+    return () => cancelAnimationFrame(frame);
   }, [step, showingRecommender]);
-
-  useEffect(() => {
-    if (step === 'ratings' && ratingsComplete && !prevRatingsComplete.current) {
-      setStatusMessage('All ratings complete. Continue is available.');
-    }
-    prevRatingsComplete.current = ratingsComplete;
-  }, [ratingsComplete, step]);
 
   useEffect(() => {
     const sync = () => setOnline(isOnline());
@@ -234,10 +188,13 @@ export function SurveyScaleMulti({
     };
   }, []);
 
-  useLayoutEffect(() => () => {
-    itemRequest.current?.abort();
-    activeCartId.current = null;
-  }, []);
+  useLayoutEffect(
+    () => () => {
+      itemRequest.current?.abort();
+      activeCartId.current = null;
+    },
+    [],
+  );
 
   const handleItemSelect = (item: CartItem) => {
     if (!cartActive || cartBusy) return;
@@ -276,12 +233,13 @@ export function SurveyScaleMulti({
     setSaveOutcome(null);
 
     // If only the cart update failed, the response is already committed.
-    const outcome = saveOutcome?.status === 'cart-error'
-      ? { status: 'saved' as const, recordId: record.id }
-      : await persistSurveyCResponse(record, signal).catch(() => ({
-          status: 'error' as const,
-          message: 'Could not save response',
-        }));
+    const outcome =
+      saveOutcome?.status === 'cart-error'
+        ? { status: 'saved' as const, recordId: record.id }
+        : await persistSurveyCResponse(record, signal).catch(() => ({
+            status: 'error' as const,
+            message: 'Could not save response',
+          }));
 
     if (signal.aborted) return;
     if (outcome.status !== 'saved') {
@@ -304,7 +262,8 @@ export function SurveyScaleMulti({
   };
 
   const handleIntent = (decision: IntentDecision) => {
-    if (!cartActive || !selectedItem || !isScaleRatingsComplete(ratings) || itemRequest.current) return;
+    if (!cartActive || !selectedItem || !isScaleRatingsComplete(ratings) || itemRequest.current)
+      return;
 
     const record: SurveyCResponse = {
       id: crypto.randomUUID(),
@@ -354,7 +313,7 @@ export function SurveyScaleMulti({
     if (outcome.status === 'ok' && outcome.result.items.length > 0) {
       setRecommender({ status: 'ready', result: outcome.result });
       setStatusMessage(
-        `Step 3 of 3: ${outcome.result.items.length} alternative${
+        `${outcome.result.items.length} alternative${
           outcome.result.items.length === 1 ? '' : 's'
         } found`,
       );
@@ -400,39 +359,49 @@ export function SurveyScaleMulti({
     setStep('visit-complete');
   };
 
-  if (step === 'result' && response && selectedItem && recommender) {
-    return (
-      <RecommenderScreen
-        variant={recommenderVariant}
-        originalItem={selectedItem}
-        state={recommender}
-        sizeOptions={sizeOptions}
-        sessionToken={response.session_token}
-        fittingRoom={fittingRoom}
-        saveOutcome={saveOutcome}
-        saving={saving}
-        onRetrySave={handleRetrySave}
-        retryDisabled={!online}
-        onStartOver={returnToItems}
-        onActivity={touchActivity}
-        startOverLabel={
-          pendingItems.length > 1 ||
-          (pendingItems.length === 1 &&
-            pendingItems[0]?.id !== selection?.itemId)
-            ? 'Back to your items'
-            : 'Done with this item'
-        }
-        stepHeadingRef={stepHeadingRef}
-        statusMessage={statusMessage}
-        progressNow={progressNow}
-      />
-    );
-  }
+  return (
+    <>
+      <div className="visually-hidden" role="status" aria-atomic="true">
+        {statusMessage}
+      </div>
+      {cartActive && step !== 'visit-complete' && (
+        <VisitTimeout lastActivityAt={cart.lastActivityAt} onStay={() => touchActivity(true)} />
+      )}
+      {renderStep()}
+    </>
+  );
 
-  if (step === 'visit-complete') {
-    return (
-      <Shell background={pageBackground} statusMessage={statusMessage}>
-        <main id="main-content" className="survey-main" tabIndex={-1}>
+  function renderStep() {
+    if (step === 'result' && response && selectedItem && recommender) {
+      return (
+        <RecommenderScreen
+          requests={requests}
+          onRequested={trackRequest}
+          originalItem={selectedItem}
+          state={recommender}
+          sizeOptions={sizeOptions}
+          sessionToken={response.session_token}
+          fittingRoom={fittingRoom}
+          saveOutcome={saveOutcome}
+          saving={saving}
+          onRetrySave={handleRetrySave}
+          retryDisabled={!online}
+          onStartOver={returnToItems}
+          onActivity={touchActivity}
+          startOverLabel={
+            pendingItems.length > 1 ||
+            (pendingItems.length === 1 && pendingItems[0]?.id !== selection?.itemId)
+              ? 'Back to your items'
+              : 'Done with this item'
+          }
+          stepHeadingRef={stepHeadingRef}
+        />
+      );
+    }
+
+    if (step === 'visit-complete') {
+      return (
+        <main id="main-content" className="survey-main visit-complete" tabIndex={-1}>
           <h1
             ref={(el) => {
               stepHeadingRef.current = el;
@@ -443,56 +412,52 @@ export function SurveyScaleMulti({
             Thanks for visiting
           </h1>
           <p className="item-selection-subheading" style={{ marginBottom: 24 }}>
-            Fitting room {fittingRoom} is clear. An attendant can assign new
-            items anytime.
+            Fitting room {fittingRoom} is clear. An attendant can assign new items anytime.
           </p>
-          <button type="button" onClick={onNewVisit} className="choice-btn" style={{ fontSize: 18 }}>
+          <button
+            type="button"
+            onClick={onNewVisit}
+            className="choice-btn"
+            style={{ fontSize: 18 }}
+          >
             Back to start
           </button>
         </main>
-      </Shell>
-    );
-  }
+      );
+    }
 
-  if (step === 'waiting') {
-    return (
-      <Shell background={pageBackground} statusMessage={statusMessage}>
+    if (step === 'waiting') {
+      return (
         <main id="main-content" className="survey-main survey-main--fill" tabIndex={-1}>
           <CartWaiting
             fittingRoom={fittingRoom}
-            status={
-              cartStatus === 'ready' || cartStatus === 'empty'
-                ? 'empty'
-                : cartStatus
-            }
+            status={cartStatus === 'ready' || cartStatus === 'empty' ? 'empty' : cartStatus}
             error={cartError}
             onRetry={reloadCart}
             headingRef={(el) => {
               stepHeadingRef.current = el;
             }}
           />
-          <Link to="/" className="survey-back-link">
-            ← Back to start
-          </Link>
         </main>
-      </Shell>
-    );
-  }
+      );
+    }
 
-  if (step === 'items' && cart) {
-    return (
-      <Shell background={pageBackground} statusMessage={statusMessage}>
+    if (step === 'items' && cart) {
+      return (
         <main id="main-content" className="survey-main survey-main--fill" tabIndex={-1}>
-          {cartAction === 'skip-error' && (
-            <p role="alert">Could not skip this item. Try again.</p>
-          )}
+          {cartAction === 'skip-error' && <p role="alert">Could not skip this item. Try again.</p>}
           {cartAction === 'finish-error' && (
             <p role="alert">Could not finish your visit. Try again.</p>
           )}
           {cartAction === 'skipping' && <p role="status">Skipping item…</p>}
           <fieldset disabled={cartBusy} style={{ display: 'contents' }}>
             <CartItemSelection
-              variant={itemSelectionVariant}
+              sessionToken={cart.sessionToken}
+              fittingRoom={fittingRoom}
+              onActivity={touchActivity}
+              requests={requests}
+              unchecked={unchecked}
+              onRequested={trackRequest}
               items={cart.items}
               onSelect={handleItemSelect}
               onSkip={handleSkip}
@@ -504,200 +469,71 @@ export function SurveyScaleMulti({
             />
           </fieldset>
         </main>
-      </Shell>
-    );
-  }
+      );
+    }
 
-  if (!selectedItem) return null;
+    if (!selectedItem) return null;
 
-  return (
-    <Shell background={pageBackground} statusMessage={statusMessage}>
-      <main
-        id="main-content"
-        className={`survey-main survey-main--fill${
-          step === 'ratings' ? ' survey-main--with-sticky' : ''
-        }`}
-        tabIndex={-1}
-      >
-        <ProductHeader item={selectedItem} variant={productHeaderVariant} />
-
-        {(step === 'ratings' || step === 'intent') && (
-          <SurveyProgress value={progressNow} />
-        )}
-
-        {step === 'ratings' && (
-          <div className="survey-scale-body">
-            <p
-              ref={(el) => {
-                stepHeadingRef.current = el;
-              }}
-              className="survey-b-prompt"
-              tabIndex={-1}
-            >
-              Rate each attribute for this product
-            </p>
-            <div className="scale-grid-2x2">
-              {SURVEY_A_AXES.map((axis) => (
-                <ScaleAxisPanel
-                  key={axis.key}
-                  axisKey={axis.key}
-                  value={ratings[axis.key]}
-                  onSelect={(value) => handleRating(axis.key, value)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {step === 'ratings' && (
-          <div className={`sticky-bar ${stickyBarClass}`}>
-            <p id={continueHelpId} className="sticky-bar-help">
-              {formatMissingHelp(missingLabels)}
-            </p>
-            <button
-              type="button"
-              className={`choice-btn sticky-bar-btn${ratingsComplete ? ' selected' : ''}`}
-              disabled={!ratingsComplete}
-              aria-describedby={continueHelpId}
-              onClick={() => setStep('intent')}
-            >
-              Continue
-            </button>
-          </div>
-        )}
-
-        {step === 'intent' && (
-          <div
-            className="survey-card"
-            style={{
-              background: cardBackground,
-              border: `1px solid ${cardBorder}`,
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-            }}
-          >
-            <h2
-              ref={(el) => {
-                stepHeadingRef.current = el;
-              }}
-              id="intent-heading"
-              tabIndex={-1}
-              style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 600, color: '#595959' }}
-            >
-              Your Decision
-            </h2>
-            <p id="intent-stem" style={{ margin: '0 0 20px', fontSize: 20, fontWeight: 500, lineHeight: 1.4 }}>
-              {INTENT_STEM}
-            </p>
-            <SaveStatus
-              outcome={saveOutcome}
-              saving={saving}
-              onRetry={handleRetrySave}
-              retryDisabled={!online}
-            />
-            <div
-              className="intent-choices"
-              role="group"
-              aria-labelledby="intent-heading intent-stem"
-            >
-              <button
-                type="button"
-                className="choice-btn"
-                style={{ width: '100%', fontSize: 18 }}
-                disabled={response !== null}
-                onClick={() => void handleIntent('YES')}
-              >
-                {INTENT_LABEL_PURCHASE}
-              </button>
-              <button
-                type="button"
-                className="choice-btn"
-                style={{ width: '100%', fontSize: 18 }}
-                disabled={response !== null}
-                onClick={() => void handleIntent('NO')}
-              >
-                {INTENT_LABEL_LEAVE}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="text-btn"
-              disabled={response !== null}
-              onClick={() => setStep('ratings')}
-            >
-              Back to ratings
-            </button>
-          </div>
-        )}
-
+    return (
+      <main id="main-content" className="survey-main survey-feedback" tabIndex={-1}>
         <button
           type="button"
-          className="text-btn"
+          className="text-btn feedback-back"
           disabled={response !== null}
           onClick={returnToItems}
         >
           Back to your items
         </button>
-
-        {!response && (
-          <Link to="/" className="survey-back-link">
-            ← Back to start
-          </Link>
-        )}
-      </main>
-    </Shell>
-  );
-}
-
-function SurveyProgress({ value }: { value: number }) {
-  return (
-    <div className="survey-progress-wrap">
-      <p className="survey-step-label" aria-hidden="true">
-        Step {value} of {TOTAL_PROGRESS_STEPS}
-      </p>
-      <div
-        className="survey-progress"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={TOTAL_PROGRESS_STEPS}
-        aria-valuenow={value}
-        aria-label="Survey progress"
-      >
-        {Array.from({ length: TOTAL_PROGRESS_STEPS }, (_, i) => (
-          <span
-            key={i}
-            className="survey-progress-dot"
-            style={{ background: i < value ? '#333' : '#767676' }}
+        <ProductHeader item={selectedItem} priceCad={selectedItem.unitPrice} />
+        <div className="survey-scale-body">
+          <h2
+            ref={(el) => {
+              stepHeadingRef.current = el;
+            }}
+            className="feedback-prompt"
+            tabIndex={-1}
+          >
+            How was this item?
+          </h2>
+          <div className="scale-rows">
+            {SURVEY_A_AXES.map((axis) => (
+              <ScaleAxisPanel
+                key={axis.key}
+                axisKey={axis.key}
+                value={ratings[axis.key]}
+                disabled={response !== null}
+                onSelect={(value) => handleRating(axis.key, value)}
+              />
+            ))}
+          </div>
+        </div>
+        <section className="feedback-intent" aria-labelledby="intent-heading">
+          <h2 id="intent-heading">Do you plan to buy this item today?</h2>
+          <p id="feedback-help" className="feedback-help" role="status">
+            {response ? 'You chose Yes.' : formatMissingHelp(missingLabels)}
+          </p>
+          <div className="intent-choices" role="group" aria-labelledby="intent-heading">
+            {(['YES', 'NO'] as const).map((decision) => (
+              <button
+                key={decision}
+                type="button"
+                className="choice-btn"
+                disabled={!ratingsComplete || response !== null}
+                aria-describedby="feedback-help"
+                onClick={() => handleIntent(decision)}
+              >
+                {decision === 'YES' ? 'Yes' : 'No'}
+              </button>
+            ))}
+          </div>
+          <SaveStatus
+            outcome={saveOutcome}
+            saving={saving}
+            onRetry={handleRetrySave}
+            retryDisabled={!online}
           />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Shell({
-  background,
-  children,
-  statusMessage,
-}: {
-  background: string;
-  children: ReactNode;
-  statusMessage: string;
-}) {
-  return (
-    <div className="app-shell" style={{ background }}>
-      <a href="#main-content" className="skip-link">
-        Skip to main content
-      </a>
-      <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
-        {statusMessage}
-      </div>
-      {children}
-      <footer className="privacy-footer">
-        Anonymous session — no personal data collected
-      </footer>
-    </div>
-  );
+        </section>
+      </main>
+    );
+  }
 }

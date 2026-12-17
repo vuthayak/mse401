@@ -1,21 +1,24 @@
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { CartSizePanel, type SizeRequests } from './CartSizePanel';
+import { persistItemRequest } from '../lib/itemRequests';
+import type { SizeOption } from '../lib/fetchSizeOptions';
+import type { SentRequest, ShopperRequest } from '../lib/useVisitRequests';
 import type { CartItem, CartItemStatus } from '../lib/carts';
 import { catalogImageUrl } from '../lib/catalogImage';
 
 interface CartItemSelectionProps {
-  variant: 'clinical' | 'warm';
+  requests: ShopperRequest[];
+  unchecked?: boolean;
+  onRequested: (request: SentRequest) => void;
   items: CartItem[];
+  sessionToken: string;
+  fittingRoom: number;
+  onActivity: () => void;
   onSelect: (item: CartItem) => void;
   onSkip: (item: CartItem) => void;
   onDone: () => void;
   headingRef?: (el: HTMLHeadingElement | null) => void;
   finishing?: boolean;
-}
-
-function statusLabel(status: CartItemStatus): string {
-  if (status === 'rated') return 'Rated';
-  if (status === 'skipped') return 'Skipped';
-  return 'Rate';
 }
 
 function statusClass(status: CartItemStatus): string {
@@ -24,8 +27,22 @@ function statusClass(status: CartItemStatus): string {
   return 'cart-item-status--pending';
 }
 
-export function CartItemSelection({
-  variant,
+const price = new Intl.NumberFormat('en-CA', {
+  style: 'currency',
+  currency: 'CAD',
+});
+
+export function CartItemSelection(props: CartItemSelectionProps) {
+  return <VisitItems key={props.sessionToken} {...props} />;
+}
+
+function VisitItems({
+  sessionToken,
+  fittingRoom,
+  onActivity,
+  requests: visitRequests,
+  unchecked = false,
+  onRequested,
   items,
   onSelect,
   onSkip,
@@ -33,137 +50,192 @@ export function CartItemSelection({
   headingRef,
   finishing = false,
 }: CartItemSelectionProps) {
-  const isClinical = variant === 'clinical';
-  const borderColor = isClinical ? '#767676' : '#8a7f6e';
-  const pendingCount = items.filter((item) => item.status === 'pending').length;
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const waiting = visitRequests.filter((r) => r.status === 'pending').length;
+  const [expanded, setExpanded] = useState<string>();
+  const [attempts, setAttempts] = useState<SizeRequests>({});
+  const requests: SizeRequests = { ...attempts };
+  for (const sent of visitRequests) requests[sent.variationId] = 'sent';
+  const sending = Object.values(attempts).includes('sending');
+
+  async function request(item: CartItem, option: SizeOption) {
+    const { variationId, size } = option;
+    if (sending || requests[variationId] === 'sent') return;
+    onActivity();
+    setConfirmFinish(false);
+    setAttempts((prev) => ({ ...prev, [variationId]: 'sending' }));
+    const result = await persistItemRequest({
+      sessionToken,
+      fittingRoom,
+      sourceSurveyItemId: item.variationId,
+      variationId,
+      size,
+      requestKind: 'size_swap',
+    }).catch(() => ({ status: 'error' as const }));
+    if (result.status === 'saved') {
+      onRequested({
+        sourceSurveyItemId: item.variationId,
+        variationId,
+        size,
+        title: item.title,
+        requestKind: 'size_swap',
+      });
+    }
+    setAttempts((prev) => ({
+      ...prev,
+      [variationId]: result.status === 'saved' ? 'sent' : 'error',
+    }));
+  }
 
   return (
     <div className="item-selection cart-item-selection">
       <div className="item-selection-header">
-        <h1
-          ref={headingRef}
-          className="item-selection-heading"
-          tabIndex={-1}
-        >
+        <h1 ref={headingRef} className="item-selection-heading" tabIndex={-1}>
           Your items
         </h1>
         <p className="item-selection-subheading">
-          {pendingCount > 0
-            ? 'Select an item to rate, or skip ones you are done with.'
-            : 'All items are done. Finish when you are ready.'}
+          Request another size or give feedback on an item.
         </p>
       </div>
 
       <div className="item-selection-list">
         {items.map((item) => {
-          const pending = item.status === 'pending';
-          const imageUrl = catalogImageUrl(item.imagePath);
-
+          const open = expanded === item.id;
           return (
-            <div
-              key={item.id}
-              className={`cart-item-row${pending ? '' : ' cart-item-row--done'}`}
-              style={{
-                background: isClinical ? '#fff' : '#faf6f0',
-                borderColor,
-              }}
-            >
-              {pending ? (
+            <article key={item.id} className="cart-item-row" aria-label={item.title}>
+              <div className="cart-item-select">
+                <CartItemContent item={item} imageUrl={catalogImageUrl(item.imagePath)} />
+              </div>
+              <div className="cart-item-actions">
                 <button
                   type="button"
-                  className="cart-item-select choice-btn"
-                  style={{
-                    background: 'transparent',
-                    borderColor: 'transparent',
+                  className="choice-btn cart-item-size"
+                  aria-expanded={open}
+                  aria-describedby={`item-${item.id}`}
+                  disabled={sending}
+                  onClick={() => {
+                    onActivity();
+                    setExpanded(open ? undefined : item.id);
                   }}
-                  onClick={() => onSelect(item)}
                 >
-                  <CartItemContent
-                    item={item}
-                    imageUrl={imageUrl}
-                    isClinical={isClinical}
-                  />
+                  Another size
                 </button>
-              ) : (
-                <div className="cart-item-select cart-item-select--static">
-                  <CartItemContent
-                    item={item}
-                    imageUrl={imageUrl}
-                    isClinical={isClinical}
-                  />
-                </div>
-              )}
-
-              <div className="cart-item-actions">
-                <span
-                  className={`cart-item-status ${statusClass(item.status)}`}
-                >
-                  {statusLabel(item.status)}
-                </span>
-                {pending && (
-                  <button
-                    type="button"
-                    className="text-btn cart-item-skip"
-                    onClick={() => onSkip(item)}
-                  >
-                    Skip
-                  </button>
+                {item.status === 'pending' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="text-btn cart-item-feedback"
+                      aria-label={`Give feedback on ${item.title}`}
+                      disabled={sending}
+                      onClick={() => onSelect(item)}
+                    >
+                      Give feedback
+                    </button>
+                    <button
+                      type="button"
+                      className="text-btn cart-item-skip"
+                      aria-describedby={`item-${item.id}`}
+                      disabled={sending}
+                      onClick={() => onSkip(item)}
+                    >
+                      Skip
+                    </button>
+                  </>
+                ) : (
+                  <span className={`cart-item-status ${statusClass(item.status)}`}>
+                    {item.status === 'rated' ? 'Rated' : 'Skipped'}
+                  </span>
                 )}
               </div>
-            </div>
+              {visitRequests
+                .filter((r) => r.sourceSurveyItemId === item.variationId)
+                .map((r) => (
+                  <p className="receipt" key={r.variationId} role="status">
+                    {r.requestKind === 'recommendation' && (r.title ?? 'Alternative') + ' · '}
+                    Size {r.size}{' '}
+                    {r.status === 'pending'
+                      ? 'requested. Waiting for staff.'
+                      : r.status === 'fulfilled'
+                        ? 'delivered.'
+                        : 'is out of stock.'}
+                  </p>
+                ))}
+              {open && (
+                <CartSizePanel
+                  key={item.variationId}
+                  item={item}
+                  requests={requests}
+                  sending={sending}
+                  onRequest={(option) => request(item, option)}
+                />
+              )}
+            </article>
           );
         })}
       </div>
 
-      <button
-        type="button"
-        className="choice-btn"
-        style={{
-          marginTop: 16,
-          width: '100%',
-          fontSize: 18,
-          borderColor,
-        }}
-        disabled={finishing}
-        onClick={onDone}
-      >
-        {finishing ? 'Finishing…' : "I'm done"}
-      </button>
-
-      <Link to="/" className="survey-back-link">
-        ← Back to start
-      </Link>
+      {confirmFinish && (waiting > 0 || unchecked) ? (
+        <div className="finish-warning" role="group" aria-labelledby="finish-question">
+          <p id="finish-question" role="alert">
+            {waiting
+              ? `${waiting === 1 ? 'One request is' : waiting + ' requests are'} still waiting.`
+              : 'We couldn’t check your requests.'}{' '}
+            Ending your visit removes any open requests from the staff queue.
+          </p>
+          <button
+            type="button"
+            className="choice-btn"
+            autoFocus
+            onClick={() => setConfirmFinish(false)}
+          >
+            Keep waiting
+          </button>
+          <button
+            type="button"
+            className="text-btn"
+            disabled={sending || finishing}
+            onClick={onDone}
+          >
+            End visit
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="choice-btn finish-visit"
+          disabled={finishing || sending}
+          onClick={() => {
+            if (waiting || unchecked) {
+              onActivity();
+              setConfirmFinish(true);
+            } else onDone();
+          }}
+        >
+          {finishing ? 'Finishing…' : "I'm done"}
+        </button>
+      )}
     </div>
   );
 }
 
-function CartItemContent({
-  item,
-  imageUrl,
-  isClinical,
-}: {
-  item: CartItem;
-  imageUrl: string;
-  isClinical: boolean;
-}) {
+function CartItemContent({ item, imageUrl }: { item: CartItem; imageUrl: string }) {
   return (
     <>
-      <div
-        className="item-selection-thumb"
-        style={{ background: isClinical ? '#e8e8e8' : '#e8dfd0' }}
-        aria-hidden="true"
-      >
+      <div className="item-selection-thumb" aria-hidden="true">
         {imageUrl ? (
           <img src={imageUrl} alt="" className="item-selection-thumb-img" />
         ) : (
-          <span className="item-selection-thumb-text">IMG</span>
+          <span className="item-selection-thumb-text">No photo</span>
         )}
       </div>
       <div className="item-selection-text">
-        <span className="item-selection-title">{item.title}</span>
+        <span className="item-selection-title" id={`item-${item.id}`}>
+          {item.title}
+        </span>
         <span className="item-selection-tagline">
           {item.brand} · {item.colorLabel} · Size {item.size}
         </span>
+        <span className="cart-item-price">{price.format(item.unitPrice)} CAD</span>
       </div>
     </>
   );

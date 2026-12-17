@@ -11,7 +11,7 @@ Open the following routes after the site's base URL (`/mse401/` on Pages).
 | Route | How to use it |
 | --- | --- |
 | `#/attendant` | Assign catalog items and sizes to one of five rooms. Watch for requests, confirm delivery or mark an item unavailable. |
-| `#/survey-c?room=2` | Open the matching room on a second device. Acknowledge the notice, rate fabric, fit, colour and price, and indicate purchase intent. A shopper can skip items or finish early. |
+| `#/survey-c?room=2` | Open the matching room on a second device. Acknowledge the notice, then request another size or give optional feedback. Room-specific links omit the demo navigation. |
 | `#/insights` | Inspect ratings and intent, drill into categories and variations, or export a CSV. Links under `#/insights/c/` can be shared. |
 | `#/survey-a` and `#/survey-b` | Earlier survey designs retained for comparison. These have separate response tables. |
 
@@ -59,6 +59,12 @@ Fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` with the project URL an
 | `npm run preview` | Serve the production build locally under `/mse401/` |
 
 For Pages, choose GitHub Actions as the publishing source and configure both public values as GitHub Actions secrets with the same names. The [deployment workflow](.github/workflows/deploy.yml) runs on pushes to main or manual dispatch. It tests, builds and publishes the site. Database migrations remain a separate operator step.
+
+## Shopper flow
+
+On the room iPad, **Another size** opens live stock for the garment. **Request L** sends a size request without a rating or a purchase-intent answer. The item list shows staff updates for this visit. Finishing with pending requests requires confirmation. A prompt offers to extend the visit during the final minute of the ten-minute idle window.
+
+**Give feedback** shows four labelled scales and purchase intent on one screen. Choosing Yes or No submits the ratings. Returning to the list before answering discards the draft. Compare intent rates across this release with care because requesting help previously required a No answer.
 
 ## Recommendations
 

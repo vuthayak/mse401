@@ -1,7 +1,4 @@
-import {
-  RequestItemButton,
-  type RequestButtonStatus,
-} from './RequestItemButton';
+import { RequestItemButton, type RequestButtonStatus } from './RequestItemButton';
 import type { SizeOption } from '../lib/fetchSizeOptions';
 
 interface SizeRequestPanelProps {
@@ -9,8 +6,6 @@ interface SizeRequestPanelProps {
   /** Per-variation request status from the parent hook. */
   statuses: Record<string, RequestButtonStatus>;
   onRequest: (option: SizeOption) => void;
-  isClinical: boolean;
-  borderColor: string;
   /** Optional live-region announcement for confirmations. */
   statusMessage?: string;
 }
@@ -19,8 +14,6 @@ export function SizeRequestPanel({
   options,
   statuses,
   onRequest,
-  isClinical,
-  borderColor,
   statusMessage = '',
 }: SizeRequestPanelProps) {
   if (options.length === 0) return null;
@@ -28,20 +21,11 @@ export function SizeRequestPanel({
   const garmentTitle = options[0]?.title ?? 'this item';
 
   return (
-    <section
-      className="size-request-panel survey-card"
-      style={{
-        background: isClinical ? '#fff' : '#faf6f0',
-        border: `1px solid ${borderColor}`,
-      }}
-      aria-labelledby="size-request-heading"
-    >
+    <section className="size-request-panel survey-card" aria-labelledby="size-request-heading">
       <h2 id="size-request-heading" className="size-request-heading">
         Need a different size?
       </h2>
-      <p className="size-request-subtitle">
-        Request another size of {garmentTitle} to this room.
-      </p>
+      <p className="size-request-subtitle">Request another size of {garmentTitle} to this room.</p>
 
       <div className="size-request-chips" role="group" aria-label="Available sizes">
         {options.map((option) => {
@@ -80,7 +64,8 @@ export function SizeRequestPanel({
               key={option.variationId}
               status={status}
               className="size-chip size-chip--btn"
-              idleLabel={option.size}
+              idleLabel={`Request ${option.size}`}
+              doneLabel={`Requested ${option.size}`}
               label={
                 status === 'done'
                   ? `Size ${option.size} requested`

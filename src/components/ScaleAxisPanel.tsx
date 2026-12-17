@@ -1,15 +1,18 @@
-import {
-  SURVEY_A_AXES,
-  type AttributeKey,
-  type ScaleRating,
-} from '../types/survey';
+import { SURVEY_A_AXES, type AttributeKey, type ScaleRating } from '../types/survey';
+
+function compactLabel(label: string) {
+  if (label === 'overpriced') return 'Too high';
+  const short = label.replace(' the colour', ' it').replace('slightly', 'a bit');
+  return short[0].toUpperCase() + short.slice(1);
+}
 
 interface ScaleOptionListProps {
   axisKey: AttributeKey;
   value?: ScaleRating;
   onSelect: (value: ScaleRating) => void;
   direction: 'horizontal' | 'vertical';
-  labelMode?: 'all' | 'extremes';
+  labelMode?: 'all' | 'compact';
+  disabled?: boolean;
   labelledBy?: string;
 }
 
@@ -20,6 +23,7 @@ export function ScaleOptionList({
   direction,
   labelMode = 'all',
   labelledBy,
+  disabled,
 }: ScaleOptionListProps) {
   const axis = SURVEY_A_AXES.find((entry) => entry.key === axisKey);
   if (!axis) return null;
@@ -28,52 +32,25 @@ export function ScaleOptionList({
     <div
       role="group"
       aria-labelledby={labelledBy}
-      className={`scale-options scale-options--${direction}${
-        labelMode === 'extremes' && direction === 'horizontal'
-          ? ' scale-options--extremes'
-          : ''
-      }`}
+      className={`scale-options scale-options--${direction}`}
     >
       {axis.options.map((opt) => {
+        const label = labelMode === 'compact' ? compactLabel(opt.label) : opt.label;
         const selected = value === opt.value;
-        const showLabel =
-          labelMode === 'all' || opt.value === 1 || opt.value === 5;
-        const stacked =
-          labelMode === 'extremes' && direction === 'horizontal';
-
-        // Use axis-specific option labels for extremes so visual and
-        // accessible names match (e.g. Fit: "too loose" / "too tight").
-        const extremeLabel =
-          opt.value === 1 || opt.value === 5 ? opt.label : null;
-
         return (
           <button
             key={opt.value}
             type="button"
-            className={`scale-option${selected ? ' selected' : ''}${
-              stacked ? ' scale-option--stacked' : ''
-            }${!showLabel && !stacked ? ' scale-option--icon-only' : ''}`}
+            className={`scale-option${selected ? ' selected' : ''}`}
             aria-pressed={selected}
-            aria-label={`${axis.label}: ${opt.label}`}
+            aria-label={`${axis.label}: ${label}`}
+            disabled={disabled}
             onClick={() => onSelect(opt.value)}
           >
-            {stacked ? (
-              <>
-                <span className="scale-option-label-above" aria-hidden="true">
-                  {showLabel && extremeLabel ? extremeLabel : ''}
-                </span>
-                <span className="scale-option-indicator" aria-hidden="true" />
-              </>
-            ) : (
-              <>
-                <span className="scale-option-indicator" aria-hidden="true" />
-                {showLabel && (
-                  <span className="scale-option-label" aria-hidden="true">
-                    {opt.label}
-                  </span>
-                )}
-              </>
-            )}
+            {labelMode === 'all' && <span className="scale-option-indicator" aria-hidden="true" />}
+            <span className="scale-option-label" aria-hidden="true">
+              {label}
+            </span>
           </button>
         );
       })}
@@ -82,20 +59,21 @@ export function ScaleOptionList({
 }
 
 interface ScaleAxisPanelProps {
+  disabled: boolean;
   axisKey: AttributeKey;
   value?: ScaleRating;
   onSelect: (value: ScaleRating) => void;
 }
 
-export function ScaleAxisPanel({ axisKey, value, onSelect }: ScaleAxisPanelProps) {
+export function ScaleAxisPanel({ disabled, axisKey, value, onSelect }: ScaleAxisPanelProps) {
   const axis = SURVEY_A_AXES.find((entry) => entry.key === axisKey);
   if (!axis) return null;
 
   const labelId = `scale-axis-${axis.key}-label`;
 
   return (
-    <div className="scale-grid-cell">
-      <h3 id={labelId} className="scale-grid-cell-label">
+    <div className="scale-row">
+      <h3 id={labelId} className="scale-row-label">
         {axis.label}
       </h3>
       <ScaleOptionList
@@ -103,8 +81,9 @@ export function ScaleAxisPanel({ axisKey, value, onSelect }: ScaleAxisPanelProps
         value={value}
         onSelect={onSelect}
         direction="horizontal"
-        labelMode="extremes"
+        labelMode="compact"
         labelledBy={labelId}
+        disabled={disabled}
       />
     </div>
   );

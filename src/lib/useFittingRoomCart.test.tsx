@@ -48,6 +48,21 @@ async function openCart() {
 }
 
 describe('useFittingRoomCart', () => {
+  it('sends an idle extension immediately and refreshes the deadline', async () => {
+    const result = await openCart();
+    vi.mocked(touchCartActivity).mockResolvedValueOnce(saved);
+    const extended = makeCart({lastActivityAt: new Date(Date.now() + 2000).toISOString()});
+    vi.mocked(fetchActiveCart).mockResolvedValueOnce({ status: 'ok', cart: extended });
+    await act(async () => {
+      result.current.touchActivity();
+      result.current.touchActivity(true);
+    });
+    expect(touchCartActivity).toHaveBeenCalledWith(cart.id);
+    expect(result.current.cart?.lastActivityAt).toBe(extended.lastActivityAt);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(touchCartActivity).toHaveBeenCalledOnce();
+  });
+
   it('only marks an item after the status update succeeds', async () => {
     const result = await openCart();
     vi.mocked(setCartItemStatus).mockResolvedValueOnce(offline).mockResolvedValueOnce(saved);

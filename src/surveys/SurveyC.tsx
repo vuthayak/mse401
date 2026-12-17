@@ -1,50 +1,47 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Hanger } from '../components/Hanger';
 import { PrivacyNotice } from '../components/PrivacyNotice';
+import { getFittingRoom } from '../lib/fittingRoom';
 import { SurveyScaleMulti } from './SurveyScaleMulti';
+import './shopper.css';
 
 export function SurveyC() {
+  const [params] = useSearchParams();
+  const room = getFittingRoom(params);
+  return <RoomVisit key={room} room={room} kiosk={params.has('room')} />;
+}
+
+function RoomVisit({ room, kiosk }: { room: number; kiosk: boolean }) {
   const [acknowledged, setAcknowledged] = useState(false);
-
   useEffect(() => {
-    if (!acknowledged) {
-      document.title = 'Before you start — Survey';
-    }
-  }, [acknowledged]);
-
-  if (!acknowledged) {
-    return (
-      <div className="app-shell" style={{ background: '#eef2f6' }}>
-        <a href="#main-content" className="skip-link">
-          Skip to main content
-        </a>
-        <main id="main-content" className="landing-main" tabIndex={-1}>
-          <h1 className="landing-title">Fitting Room Survey</h1>
-          <p className="landing-subtitle">
-            Acknowledge the privacy notice to begin.
-          </p>
-          <PrivacyNotice onAcknowledge={() => setAcknowledged(true)} />
-          <Link to="/" className="survey-back-link">
-            ← Back to start
-          </Link>
-        </main>
-        <footer className="privacy-footer">
-          Anonymous session — no personal data collected
-        </footer>
-      </div>
-    );
-  }
+    if (!acknowledged) document.title = 'Before you start — Fitting room ' + room;
+  }, [acknowledged, room]);
 
   return (
-    <SurveyScaleMulti
-      onNewVisit={() => setAcknowledged(false)}
-      pageBackground="#eef2f6"
-      cardBackground="#fff"
-      cardBorder="#767676"
-      stickyBarClass="sticky-bar--clinical"
-      itemSelectionVariant="clinical"
-      productHeaderVariant="clinical"
-      recommenderVariant="clinical"
-    />
+    <div className="app-shell shopper">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
+      <header className="room-bar">
+        <span>
+          <Hanger />
+          Fitting room {room}
+        </span>
+        {!kiosk && <Link to="/">All views</Link>}
+      </header>
+      {acknowledged ? (
+        <SurveyScaleMulti fittingRoom={room} onNewVisit={() => setAcknowledged(false)} />
+      ) : (
+        <PrivacyNotice onAcknowledge={() => setAcknowledged(true)} />
+      )}
+    </div>
   );
 }

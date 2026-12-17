@@ -20,7 +20,7 @@ export function SaveStatus({
   if (saving) {
     return (
       <p style={styles.saving} role="status">
-        Saving response…
+        Saving your feedback…
       </p>
     );
   }
@@ -30,7 +30,7 @@ export function SaveStatus({
   if (outcome.status === 'saved') {
     return (
       <p style={styles.success} role="status">
-        Response saved to database.
+        Feedback saved.
       </p>
     );
   }
@@ -40,7 +40,7 @@ export function SaveStatus({
       ? 'Could not update your item. Retry to finish this rating.'
       : outcome.status === 'skipped'
         ? 'Saving is unavailable. Please ask an attendant for help.'
-        : 'Could not save to database. Check the connection and try again.';
+        : 'Could not save your feedback. Check the connection and try again.';
 
   return (
     <div style={styles.errorBox} role="alert">
@@ -71,12 +71,8 @@ const styles: Record<string, CSSProperties> = {
   },
   success: {
     margin: '0 0 16px',
-    padding: '12px 16px',
-    background: '#edf7ed',
-    border: '1px solid #b7dfb9',
-    borderRadius: 8,
     fontSize: 16,
-    color: '#1e4620',
+    color: 'var(--action)',
   },
   errorBox: {
     margin: '0 0 16px',
