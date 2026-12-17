@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCart, makeCartItem, makeRequest } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { AttendantScreen } from './AttendantScreen';
@@ -17,7 +17,6 @@ const clearRoomCart = vi.fn();
 const assignCart = vi.fn();
 const subscribeToCarts = vi.fn();
 const fetchCatalogItems = vi.fn();
-const fetchDwellStats = vi.fn();
 
 vi.mock('../../lib/attendantQueue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/attendantQueue')>();
@@ -48,14 +47,6 @@ vi.mock('../../lib/catalogItems', async (importOriginal) => {
   };
 });
 
-vi.mock('../../lib/dwellTime', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/dwellTime')>();
-  return {
-    ...actual,
-    fetchDwellStats: (...args: unknown[]) => fetchDwellStats(...args),
-  };
-});
-
 function emptySubscribe() {
   return { unsubscribe: vi.fn() };
 }
@@ -66,10 +57,6 @@ beforeEach(() => {
   subscribeToCarts.mockReturnValue(emptySubscribe());
   fetchRoomRequests.mockResolvedValue({ status: 'ok', requests: [] });
   fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [] });
-  fetchDwellStats.mockResolvedValue({
-    status: 'ok',
-    index: { byRoom: new Map(), byItem: new Map() },
-  });
   fetchCatalogItems.mockResolvedValue({ status: 'ok', colourways: [] });
   setRequestStatus.mockResolvedValue({ status: 'saved', recordId: 'req-1' });
   clearRoomCart.mockResolvedValue({ status: 'saved', recordId: '2' });
@@ -284,57 +271,61 @@ describe('FR-09 (Almost complete) - live occupancy status', () => {
   );
 });
 
-describe('FR-11 (Built) - average dwell time per item and room', () => {
-  it('renders room and item averages flagged against the 5m45s benchmark', async () => {
-    const cart = makeCart({
-      fittingRoom: 2,
-      items: [
-        makeCartItem({
-          id: 'item-1',
-          variationId: 'nike-windrunner-black-m',
-        }),
-      ],
-    });
-    fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [cart] });
-    fetchDwellStats.mockResolvedValue({
-      status: 'ok',
-      index: {
-        byRoom: new Map([
-          [2, { averageMs: 345_000, sessionCount: 4, flag: 'benchmark' }],
-        ]),
-        byItem: new Map([
-          [
-            'nike-windrunner-black-m',
-            { averageMs: 200_000, sessionCount: 3, flag: 'quick' },
-          ],
-        ]),
-      },
-    });
+describe('Current time in the fitting room', () => {
+  const timer = () => screen.getByRole('timer', { name: 'Time in room' });
 
-    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
-
-    const card = await screen.findByRole('article', { name: /Room 2 cart/i });
-    expect(card).toHaveTextContent(/avg 5m 45s/i);
-    expect(card).toHaveTextContent(/On pace/i);
-    expect(
-      screen.getByLabelText(/Average dwell for Nike Windrunner Windbreaker/i),
-    ).toHaveTextContent(/avg 3m 20s/i);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-29T12:07:59Z'));
   });
 
-  it('renders an em dash when dwell history is missing and still shows carts on dwell error', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function renderVisit() {
+    const cart = makeCart({
+      createdAt: '2026-07-29T12:00:00Z',
+      lastActivityAt: '2026-07-29T12:05:59Z',
+    });
+    fetchRoomCarts.mockResolvedValue({ status: 'ok', carts: [cart] });
+    await act(async () => {
+      renderWithProviders(<AttendantScreen />, { route: '/attendant' });
+    });
+    return cart;
+  }
+
+  it('ticks from check-in while activity resets only the inactivity countdown', async () => {
+    const cart = await renderVisit();
+    const card = screen.getByRole('article', { name: /Room 2 cart/i });
+    expect(timer()).toHaveTextContent('In room 7m 59s');
+    expect(card).toHaveTextContent(/expires in 8 min/i);
+    expect(card).not.toHaveTextContent(/\b(avg|average|long|quick|on pace)\b/i);
+
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(timer()).toHaveTextContent('In room 8m 00s');
+    expect(fetchRoomCarts).toHaveBeenCalledTimes(1);
+
     fetchRoomCarts.mockResolvedValue({
       status: 'ok',
-      carts: [makeCart({ fittingRoom: 1 })],
+      carts: [{ ...cart, lastActivityAt: new Date().toISOString() }],
     });
-    fetchDwellStats.mockResolvedValue({
-      status: 'error',
-      message: 'dwell rpc down',
+    await act(async () => { subscribeToCarts.mock.calls[0][0].onChange(); });
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(timer()).toHaveTextContent('In room 8m 01s');
+    expect(card).toHaveTextContent(/expires in 10 min/i);
+  });
+
+  it('starts the timer over when a different shopper checks into the same room', async () => {
+    await renderVisit();
+    expect(timer()).toHaveTextContent('In room 7m 59s');
+    const now = new Date().toISOString();
+    fetchRoomCarts.mockResolvedValue({
+      status: 'ok',
+      carts: [makeCart({ id: 'next-visit', createdAt: now, lastActivityAt: now })],
     });
-
-    renderWithProviders(<AttendantScreen />, { route: '/attendant' });
-
-    const card = await screen.findByRole('article', { name: /Room 1 cart/i });
-    expect(card).toHaveTextContent(/avg —/);
+    await act(async () => { subscribeToCarts.mock.calls[0][0].onChange(); });
+    expect(timer()).toHaveTextContent('In room 0m 00s');
   });
 });
 

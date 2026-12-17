@@ -291,8 +291,8 @@ describe('FR-02b (Not started) - cart-to-POS purchase matching', () => {
   );
 });
 
-describe('FR-11 (Built on Attendant) - dwell time on retailer dashboard', () => {
+describe('FR-11 - historical dwell time on retailer dashboard', () => {
   it.todo(
-    'surface average dwell time per item and per fitting room on the retailer analytics dashboard (currently Attendant-only)',
+    'surface average dwell time per item and per fitting room on the retailer analytics dashboard',
   );
 });

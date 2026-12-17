@@ -3,8 +3,25 @@ import {
   CART_IDLE_MS,
   cartExpiresInMs,
   formatExpiresIn,
+  formatTimeInRoom,
 } from './carts';
 import { groupColourways, type CatalogVariation } from './catalogItems';
+
+describe('formatTimeInRoom', () => {
+  const start = '2026-07-29T12:00:00.000Z';
+  const now = Date.parse(start);
+
+  it('shows completed seconds and handles long visits', () => {
+    expect(formatTimeInRoom(start, now + 59_999)).toBe('0m 59s');
+    expect(formatTimeInRoom(start, now + 60_000)).toBe('1m 00s');
+    expect(formatTimeInRoom(start, now + 3_607_000)).toBe('1h 0m 07s');
+  });
+
+  it('handles clock skew and missing check-in times', () => {
+    expect(formatTimeInRoom(start, now - 1000)).toBe('0m 00s');
+    expect(formatTimeInRoom('invalid', now)).toBe('—');
+  });
+});
 
 describe('cartExpiresInMs', () => {
   it('returns full idle window when activity is now', () => {

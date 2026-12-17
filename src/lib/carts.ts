@@ -103,6 +103,17 @@ function rowsToCarts(rows: ApiCartRow[]): FittingRoomCart[] {
   return [...byId.values()].sort((a, b) => a.fittingRoom - b.fittingRoom);
 }
 
+/** Check-in is stable across page reloads and shopper activity. */
+export function formatTimeInRoom(createdAt: string, nowMs: number): string {
+  const elapsed = nowMs - Date.parse(createdAt);
+  if (!Number.isFinite(elapsed)) return '—';
+  const totalSeconds = Math.max(0, Math.floor(elapsed / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${hours ? `${hours}h ` : ''}${minutes}m ${seconds}s`;
+}
+
 /** Milliseconds until a cart auto-clears from idle (clamped ≥ 0). */
 export function cartExpiresInMs(
   lastActivityAt: string,

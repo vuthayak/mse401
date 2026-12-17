@@ -16,11 +16,6 @@ import {
   subscribeToCarts,
   type FittingRoomCart,
 } from '../../lib/carts';
-import {
-  emptyDwellIndex,
-  fetchDwellStats,
-  type DwellStatsIndex,
-} from '../../lib/dwellTime';
 import { FITTING_ROOM_MAX, FITTING_ROOM_MIN } from '../../lib/fittingRoom';
 import { usePrefersReducedMotion } from '../../lib/motion';
 import { CheckInPanel } from './CheckInPanel';
@@ -88,8 +83,6 @@ export function AttendantScreen() {
   const reducedMotion = usePrefersReducedMotion();
   const [requests, setRequests] = useState<AttendantRequest[]>([]);
   const [carts, setCarts] = useState<FittingRoomCart[]>([]);
-  const [dwellIndex, setDwellIndex] =
-    useState<DwellStatsIndex>(emptyDwellIndex);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cartLoadError, setCartLoadError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -108,16 +101,6 @@ export function AttendantScreen() {
   const [enterDirs, setEnterDirs] = useState<Record<string, ExitDirection>>({});
   const [announce, setAnnounce] = useState('');
   const knownIds = useRef<Set<string> | null>(null);
-
-  const loadDwellStats = useRefresh(async (signal) => {
-    const outcome = await fetchDwellStats('kw-flagship', signal);
-    if (signal.aborted) return;
-
-    // Dwell stats are best-effort — never block carts on failure.
-    if (outcome.status === 'ok') {
-      setDwellIndex(outcome.index);
-    }
-  });
 
   const loadCarts = useRefresh(async (signal) => {
     const outcome = await fetchRoomCarts('kw-flagship', signal);
@@ -202,12 +185,11 @@ export function AttendantScreen() {
     };
   }, [refresh, loadCarts]);
 
-  // Dropped visits affect both the open queue and completed dwell statistics.
+  // Changing visits can remove open requests even without a request event.
   const visitIds = carts.map((cart) => cart.id).join(',');
   useEffect(() => {
-    void loadDwellStats();
     void refresh(true);
-  }, [visitIds, loadDwellStats, refresh]);
+  }, [visitIds, refresh]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), TICK_MS);
@@ -510,8 +492,6 @@ export function AttendantScreen() {
                       now={now}
                       clearing={Boolean(clearingRooms[cart.fittingRoom])}
                       error={clearErrors[cart.fittingRoom] ?? null}
-                      roomDwell={dwellIndex.byRoom.get(cart.fittingRoom) ?? null}
-                      itemDwellByVariation={dwellIndex.byItem}
                       onClear={(room) => void handleClearRoom(room)}
                     />
                   </li>
