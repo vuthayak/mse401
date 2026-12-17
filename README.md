@@ -83,7 +83,7 @@ Each lookup gets two attempts of up to two seconds with a short delay between th
 
 Product insights opens on **All time**. Choose **7 days**, **30 days** or **90 days** to change the whole report, including product details and the CSV. The period travels with links and uses UTC calendar days through the most recent refresh.
 
-The original view is the default. Turn on **Compare Yes & No** beside the title to see how positive and negative ratings differ between the two purchase-intent groups. The switch keeps the chosen product, period and feedback snapshot. Open the [comparison view](https://vuthayak.github.io/mse401/#/insights?view=compare) or read the [team guide to both dashboards](docs/product-insights-comparison.md) for worked examples, fit scoring and CSV details.
+The original view is the default. Turn on **New view** beside the title to see how positive and negative ratings differ between the two purchase-intent groups. The switch keeps the chosen product, period and feedback snapshot. Open the [comparison view](https://vuthayak.github.io/mse401/#/insights?view=compare) or read the [team guide to both dashboards](docs/product-insights-comparison.md) for worked examples, fit scoring and CSV details.
 
 ### Original view
 

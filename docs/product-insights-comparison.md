@@ -1,12 +1,12 @@
 # Reviewing the two Product Insights views
 
-Open the [original dashboard](https://vuthayak.github.io/mse401/#/insights) or the [Yes and No comparison](https://vuthayak.github.io/mse401/#/insights?view=compare). Use **Compare Yes & No** beside the title to switch back and forth on the same product and date range. Switching uses the same snapshot of the feedback. Select **Refresh** when you want a new snapshot.
+Open the [original dashboard](https://vuthayak.github.io/mse401/#/insights) or the [Yes and No comparison](https://vuthayak.github.io/mse401/#/insights?view=compare). Use **New view** beside the title to switch back and forth on the same product and date range. Switching uses the same snapshot of the feedback. Select **Refresh** when you want a new snapshot.
 
 **The main decision for the team is which question a retailer should see first.** The original report shows which qualities come up most often in each group. The comparison highlights which ratings differ most between the groups. A quality can be widely liked and still do little to distinguish the groups. An issue can deserve attention even when both groups report it equally often.
 
 ## A five-minute walkthrough
 
-1. Open the original report on **All time**. Note the purchase intent and the store’s top issue. Switch on **Compare Yes & No**. The number of try-ons and the purchase intent should stay the same. The issue may change.
+1. Open the original report on **All time**. Note the purchase intent and the store’s top issue. Switch on **New view**. The number of try-ons and the purchase intent should stay the same. The issue may change.
 2. Read the two bars for a highlighted attribute. Explain out loud which group each percentage uses. Check the count beside each bar. Expand **See all store ratings and scoring rules** for the other attributes, even when none gets a headline. When there is a tie or too little feedback, the tables already appear on the page.
 3. Open one product. Each table shows ratings for both groups and, when there are enough answers, the difference in percentage points. Switch back to see the original report for the same product. Check the fit figures in particular.
 4. Change to a quieter period, or select one size. Look for **Too early to compare**. Each existing group still has its own observed ratings. An empty group has a dash and **No data**.
@@ -14,7 +14,7 @@ Open the [original dashboard](https://vuthayak.github.io/mse401/#/insights) or t
 
 ## What changed on screen
 
-| Area | Original | Compare Yes & No |
+| Area | Original | New view |
 | --- | --- | --- |
 | First thing to scan | Try-on count, purchase intent, most frequent strength and issue | Purchase intent and the Yes and No counts, then paired bars showing where the groups differ most |
 | Strength | Most positive ratings among Yes answers | Largest positive rating advantage for Yes over No |

@@ -444,7 +444,7 @@ describe('Optional Yes and No comparison', () => {
   ];
 
   function comparisonSwitch() {
-    return screen.getByRole('switch', { name: 'Compare Yes & No' });
+    return screen.getByRole('switch', { name: 'New view' });
   }
 
   it('keeps the period and product and restores original fit counts on switching back', async () => {

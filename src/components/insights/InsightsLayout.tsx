@@ -71,7 +71,7 @@ export function InsightsLayout({ comparison }: { comparison: boolean }) {
     document.title =
       (current ? title + ' — ' : '') +
       'Product insights' +
-      (comparison ? ' · Compare Yes & No' : '');
+      (comparison ? ' · New view' : '');
   }, [title, current, comparison]);
 
   useLayoutEffect(() => {
@@ -161,7 +161,7 @@ export function InsightsLayout({ comparison }: { comparison: boolean }) {
               className="report-switch"
             >
               <span aria-hidden="true" />
-              Compare Yes &amp; No
+              New view
             </button>
           </div>
           <Link to="/" className="report-link">
