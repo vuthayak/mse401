@@ -1,155 +1,213 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import { Link, Outlet } from 'react-router-dom';
-import { MotionConfig } from 'motion/react';
-import { rowsInPeriod } from '../../lib/storeInsights';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  fetchSurveyCInsights,
-  type SurveyCInsightRow,
-} from '../../lib/fetchSurveyCInsights';
+  Link,
+  Outlet,
+  useLocation,
+  useMatch,
+  useOutletContext,
+  useSearchParams,
+} from 'react-router-dom';
+import { Hanger } from '../Hanger';
+import { catalogHref, resolveCatalogPath, type CatalogNode } from '../../lib/catalogTaxonomy';
 import {
-  InsightsExportProvider,
-  useInsightsExport,
-} from './InsightsExportContext';
+  DEFAULT_PERIOD,
+  PERIOD_OPTIONS,
+  periodCutoff,
+  rowsInPeriod,
+  type InsightsPeriod,
+} from '../../lib/storeInsights';
+import { fetchSurveyCInsights, type SurveyCInsightRow } from '../../lib/fetchSurveyCInsights';
+import {
+  buildCategoryExportSheets,
+  buildHomeExportSheets,
+  categoryExportFilename,
+  downloadInsightsWorkbook,
+  homeExportFilename,
+} from '../../lib/exportInsights';
+import { PeriodSelector } from './PeriodSelector';
+import './insights.css';
 
-type LoadState =
-  | { status: 'loading' }
-  | { status: 'ready'; rows: SurveyCInsightRow[] }
-  | { status: 'empty' }
-  | { status: 'skipped' }
-  | { status: 'error'; message: string };
-
-const RowsContext = createContext<SurveyCInsightRow[]>([]);
-
-/** Survey C rows for the current dashboard session. */
-export function useInsightsRows(): SurveyCInsightRow[] {
-  return useContext(RowsContext);
+interface Report {
+  asOf: Date;
+  rows: SurveyCInsightRow[];
+  path: CatalogNode[];
+  period: InsightsPeriod;
+  search: string;
 }
 
+export function useReport() {
+  return useOutletContext<Report>();
+}
+
+const dates = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
 export function InsightsLayout() {
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [data, setData] = useState<{ rows: SurveyCInsightRow[]; asOf: Date; earliest: Date }>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const { pathname, search } = useLocation();
+  const catalog = useMatch('/insights/c/*')?.params['*'] ?? '';
+  const path = useMemo(() => resolveCatalogPath(catalog.split('/').filter(Boolean)), [catalog]);
+  const current = path?.at(-1);
+  const title = path ? (current?.label ?? 'Store overview') : 'Product not found';
+  const period =
+    PERIOD_OPTIONS.find((option) => option.id === params.get('period'))?.id ?? DEFAULT_PERIOD;
+  const rows = useMemo(
+    () => (data ? rowsInPeriod(data.rows, period, data.asOf) : []),
+    [data, period],
+  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    document.title = current ? title + ' — Product insights' : 'Product insights';
+    page.current?.scrollIntoView?.({ block: 'start' });
+    heading.current?.focus({ preventScroll: true });
+  }, [pathname, title, current]);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    async function load() {
-      setState({ status: 'loading' });
-      const outcome = await fetchSurveyCInsights(controller.signal);
+    setLoading(true);
+    setError('');
+    void fetchSurveyCInsights(controller.signal).then((result) => {
       if (controller.signal.aborted) return;
-
-      if (outcome.status === 'skipped') {
-        setState({ status: 'skipped' });
-        return;
+      setLoading(false);
+      if (result.status === 'ok') {
+        const asOf = new Date();
+        const rows = rowsInPeriod(result.rows, 'all', asOf);
+        const earliest = new Date(
+          rows.reduce((first, row) => Math.min(first, Date.parse(row.created_at)), asOf.getTime()),
+        );
+        setData({ rows, asOf, earliest });
+      } else {
+        setError(
+          result.status === 'skipped'
+            ? 'This dashboard has no store connection configured.'
+            : 'Could not load insights. Check your connection and try Refresh.',
+        );
       }
-      if (outcome.status === 'error') {
-        setState({ status: 'error', message: outcome.message });
-        return;
-      }
-      const rows = rowsInPeriod(outcome.rows, 'all');
-      if (rows.length === 0) {
-        setState({ status: 'empty' });
-        return;
-      }
-      setState({ status: 'ready', rows });
-    }
-
-    void load();
-    return () => {
-      controller.abort();
-    };
+    });
+    return () => controller.abort();
   }, [refreshKey]);
 
-  const ready = state.status === 'ready';
+  function changePeriod(next: InsightsPeriod) {
+    const nextParams = new URLSearchParams(params);
+    if (next === DEFAULT_PERIOD) nextParams.delete('period');
+    else nextParams.set('period', next);
+    setParams(nextParams, { replace: true });
+  }
+
+  function exportReport() {
+    if (!data || !path) return;
+    if (path.length) {
+      downloadInsightsWorkbook(
+        buildCategoryExportSheets(data.rows, path, period, data.asOf),
+        categoryExportFilename(path),
+      );
+    } else {
+      downloadInsightsWorkbook(
+        buildHomeExportSheets(data.rows, period, data.asOf),
+        homeExportFilename(),
+      );
+    }
+  }
+
+  const hasHistory = !!data?.rows.length;
+  const start = data && hasHistory && (periodCutoff(period, data.asOf) ?? data.earliest);
 
   return (
-    <MotionConfig reducedMotion="user">
-      <InsightsExportProvider>
-        <div className="app-shell insights-shell">
-          <header className="insights-header">
-            <div className="insights-header-inner">
-              <div className="insights-header-text">
-                <p className="insights-eyebrow">Retailer insights</p>
-                <Link to="/insights" className="insights-title-link">
-                  <h1 className="insights-title">Fitting Room Intelligence</h1>
-                </Link>
-                <p className="insights-subtitle">
-                  Try-on feedback, purchase intent and estimated item value.
-                </p>
-              </div>
-              <div className="insights-header-actions">
-                <InsightsExportButton enabled={ready} />
-                <button
-                  type="button"
-                  className="insights-refresh"
-                  onClick={() => setRefreshKey((k) => k + 1)}
-                  disabled={state.status === 'loading'}
-                >
-                  Refresh
-                </button>
-                <Link to="/" className="insights-back">
-                  ← Surveys
-                </Link>
-              </div>
-            </div>
-          </header>
-
-          <main className="insights-main">
-            {state.status === 'loading' ? (
-              <p className="insights-status">Loading Survey C responses…</p>
-            ) : null}
-
-            {state.status === 'skipped' ? (
-              <div className="insights-banner insights-banner--warn">
-                <strong>Supabase not configured.</strong> Add{' '}
-                <code>VITE_SUPABASE_URL</code> and{' '}
-                <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>
-                {' '}and restart the app.
-              </div>
-            ) : null}
-
-            {state.status === 'error' ? (
-              <div className="insights-banner insights-banner--error">
-                <strong>Could not load insights.</strong> {state.message}
-                <p className="insights-banner-hint">
-                  Check the connection and retry. If the problem persists, verify
-                  that the database upgrade in the README has been applied.
-                </p>
-              </div>
-            ) : null}
-
-            {state.status === 'empty' ? (
-              <div className="insights-banner">
-                No Survey C responses yet. Complete a survey or run the seed
-                SQL.
-              </div>
-            ) : null}
-
-            {state.status === 'ready' ? (
-              <RowsContext.Provider value={state.rows}>
-                <Outlet />
-              </RowsContext.Provider>
-            ) : null}
-          </main>
-
-          <footer className="privacy-footer">
-            Anonymous fitting-room feedback — no personal data
-          </footer>
+    <div className="app-shell insights-shell" ref={page}>
+      <header className="insights-header">
+        <div className="insights-frame insights-header-inner">
+          <h1>
+            <Link to={'/insights' + search}>
+              <Hanger />
+              Product insights
+            </Link>
+          </h1>
+          <Link to="/" className="report-link">
+            All views
+          </Link>
+          <div className="report-actions">
+            <button
+              type="button"
+              className="report-button"
+              disabled={loading}
+              onClick={() => setRefreshKey((k) => k + 1)}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6" />
+              </svg>
+              {loading && data ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <button
+              type="button"
+              className="report-button report-export"
+              onClick={exportReport}
+              disabled={!path || !rows.length || loading}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
+              </svg>
+              Export CSV
+            </button>
+          </div>
         </div>
-      </InsightsExportProvider>
-    </MotionConfig>
-  );
-}
-
-function InsightsExportButton({ enabled }: { enabled: boolean }) {
-  const { canExport, runExport } = useInsightsExport();
-  return (
-    <button
-      type="button"
-      className="insights-refresh"
-      onClick={runExport}
-      disabled={!enabled || !canExport}
-    >
-      Export
-    </button>
+      </header>
+      <main className="insights-frame insights-main" aria-busy={loading}>
+        {current && path && (
+          <nav className="report-crumbs" aria-label="Catalog navigation">
+            <Link to={'/insights' + search}>Overview</Link>
+            {path.slice(0, -1).map((crumb, i) => (
+              <Link key={crumb.id} to={catalogHref(path.slice(0, i + 1)) + search}>
+                {crumb.label}
+              </Link>
+            ))}
+          </nav>
+        )}
+        <div className="report-toolbar">
+          <div>
+            <h2 tabIndex={-1} ref={heading}>
+              {title}
+            </h2>
+            {data && start && <p>{dates.formatRange(start, data.asOf)} · UTC</p>}
+          </div>
+          {hasHistory && path && <PeriodSelector value={period} onChange={changePeriod} />}
+        </div>
+        {!data && loading && <p role="status">Loading fitting-room feedback…</p>}
+        {error && (
+          <p role="alert" className="report-warning">
+            {error} {data && 'Showing the last successful report.'}
+          </p>
+        )}
+        {!path ? (
+          <Link className="report-link" to={'/insights' + search}>
+            Back to overview
+          </Link>
+        ) : data && !hasHistory ? (
+          <p className="insights-panel" role="status">
+            No feedback yet. The first item rating will appear here after you refresh.
+          </p>
+        ) : data && !rows.length ? (
+          <div className="insights-panel report-empty" role="status">
+            <p>No feedback in this period.</p>
+            <button type="button" className="report-button" onClick={() => changePeriod('all')}>
+              Show all time
+            </button>
+          </div>
+        ) : (
+          data && (
+            <Outlet context={{ rows, period, path, search, asOf: data.asOf } satisfies Report} />
+          )
+        )}
+      </main>
+    </div>
   );
 }

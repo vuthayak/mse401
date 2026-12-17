@@ -1,221 +1,82 @@
-import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'motion/react';
-import {
-  CATALOG_TAXONOMY,
-  catalogHref,
-  leafItemIds,
-} from '../../lib/catalogTaxonomy';
-import {
-  buildHomeExportSheets,
-  downloadInsightsWorkbook,
-  homeExportFilename,
-} from '../../lib/exportInsights';
-import {
-  DEFAULT_PERIOD,
-  PERIOD_HINTS,
-  VALUE_NOTE,
-  driverLabel,
-  formatCurrency,
-  rejectionDetail,
-  rowsInPeriod,
-  skuPerformanceSplit,
-  storeExecutiveMetrics,
-  type InsightsPeriod,
-} from '../../lib/storeInsights';
-import { summarizeItemSubset } from '../../lib/surveyCInsights';
-import { Kpi } from './Kpi';
-import { useRegisterInsightsExport } from './InsightsExportContext';
-import { useInsightsRows } from './InsightsLayout';
-import { PeriodSelector } from './PeriodSelector';
-import { SkuPerformanceTable } from './SkuPerformanceTable';
+import { catalogHref } from '../../lib/catalogTaxonomy';
+import { productReport } from '../../lib/storeInsights';
+import { ReportSummary, ValueNote } from './Kpi';
+import { useReport } from './InsightsLayout';
+import { Meter, SkuPerformanceTable } from './SkuPerformanceTable';
 import { TryOnVolumeChart } from './TryOnVolumeChart';
-import { STAGGER_CONTAINER, STAGGER_ITEM } from './motion';
 
 export function InsightsHome() {
-  const rows = useInsightsRows();
-
-  const [execPeriod, setExecPeriod] = useState<InsightsPeriod>(DEFAULT_PERIOD);
-  const [chartPeriod, setChartPeriod] =
-    useState<InsightsPeriod>(DEFAULT_PERIOD);
-  const [topPeriod, setTopPeriod] = useState<InsightsPeriod>(DEFAULT_PERIOD);
-  const [worstPeriod, setWorstPeriod] =
-    useState<InsightsPeriod>(DEFAULT_PERIOD);
-
-  const metrics = useMemo(
-    () => storeExecutiveMetrics(rowsInPeriod(rows, execPeriod)),
-    [rows, execPeriod],
-  );
-  const topSplit = useMemo(
-    () => skuPerformanceSplit(rowsInPeriod(rows, topPeriod)),
-    [rows, topPeriod],
-  );
-  const worstSplit = useMemo(
-    () => worstPeriod === topPeriod
-      ? topSplit
-      : skuPerformanceSplit(rowsInPeriod(rows, worstPeriod)),
-    [rows, worstPeriod, topPeriod, topSplit],
-  );
-  const categories = useMemo(
-    () =>
-      CATALOG_TAXONOMY.map((node) => ({
-        node,
-        stats: summarizeItemSubset(rows, leafItemIds(node)),
-      })),
-    [rows],
-  );
-
-  const exportFn = useCallback(() => {
-    const sheets = buildHomeExportSheets(rows, {
-      execPeriod,
-      chartPeriod,
-      topPeriod,
-      worstPeriod,
-    });
-    downloadInsightsWorkbook(sheets, homeExportFilename());
-  }, [rows, execPeriod, chartPeriod, topPeriod, worstPeriod]);
-
-  useRegisterInsightsExport(exportFn);
+  const { rows, period, search, asOf } = useReport();
+  const report = productReport(rows);
+  const { productCount, limited, categories, storeConversionRate } = report;
+  const comparison = {
+    benchmark: storeConversionRate,
+    noIntent: !rows.some((row) => row.intent === 'YES'),
+  };
+  const hasRankings = report.top.length + report.worst.length > 0;
 
   return (
     <>
-      <section className="insights-zone" aria-labelledby="zone-exec">
-        <div className="insights-zone-head">
-          <h2 id="zone-exec" className="insights-zone-title">
-            Executive summary
-          </h2>
-          <PeriodSelector
-            value={execPeriod}
-            onChange={setExecPeriod}
-            ariaLabel="Executive summary period"
-          />
+      <ReportSummary
+        rows={rows}
+        context={productCount === 1 ? '1 product rated' : productCount + ' products rated'}
+      />
+      <section className="report-products" aria-labelledby="performance-title">
+        <div className="report-section-head">
+          <h2 id="performance-title">Product performance</h2>
+          {hasRankings && (
+            <p>
+              <span className="benchmark-key" aria-hidden="true" /> Store average{' '}
+              <strong>{storeConversionRate}%</strong> purchase intent
+            </p>
+          )}
         </div>
-        <motion.div
-          className="insights-kpis"
-          variants={STAGGER_CONTAINER}
-          initial="hidden"
-          animate="show"
-        >
-          <Kpi
-            label="Fitting room try-ons"
-            value={String(metrics.tryOns)}
-            hint={PERIOD_HINTS[execPeriod]}
-          />
-          <Kpi
-            label="Purchase intent"
-            value={metrics.tryOns ? `${metrics.conversionRate}%` : '—'}
-            hint={`${metrics.conversions} of ${metrics.tryOns} intended to buy`}
-            tone="positive"
-          />
-          <Kpi
-            label="Est. “No” value"
-            value={formatCurrency(metrics.unrealizedRevenue)}
-            hint={`${formatCurrency(metrics.realizedRevenue)} for “Yes”`}
-            tone="negative"
-          />
-          <Kpi
-            label="Top issue among “No”"
-            value={driverLabel(metrics.primaryRejection)}
-            hint={rejectionDetail(metrics.primaryRejection)}
-            compact
-          />
-        </motion.div>
-        <p className="insights-footnote">
-          {VALUE_NOTE}
-        </p>
-
-        <motion.div
-          variants={STAGGER_ITEM}
-          initial="hidden"
-          animate="show"
-        >
-          <TryOnVolumeChart
-            rows={rows}
-            period={chartPeriod}
-            onPeriodChange={setChartPeriod}
-          />
-        </motion.div>
-      </section>
-
-      <section className="insights-zone" aria-labelledby="zone-cats">
-        <h2 id="zone-cats" className="insights-zone-title">
-          Browse by category
-        </h2>
-        <motion.div
-          className="insights-cat-grid"
-          variants={STAGGER_CONTAINER}
-          initial="hidden"
-          animate="show"
-        >
-          {categories.map(({ node, stats }) => (
-            <motion.div key={node.id} variants={STAGGER_ITEM}>
-              <Link to={catalogHref([node])} className="insights-cat-card">
-                <span className="insights-cat-tag">apparel type</span>
-                <span className="insights-cat-name">{node.label}</span>
-                <span className="insights-cat-sub">
-                  {stats.responses} try-on{stats.responses === 1 ? '' : 's'}
-                  {stats.responses > 0
-                    ? ` · ${stats.purchaseRate}% purchase intent`
-                    : ''}
-                </span>
-                <span className="insights-cat-cta">Drill down →</span>
-              </Link>
-            </motion.div>
+        <div className="report-columns" key={period}>
+          {(['top', 'worst'] as const).map((kind) => (
+            <SkuPerformanceTable key={kind} kind={kind} rows={report[kind]} {...comparison} />
           ))}
-        </motion.div>
+          {limited.length > 0 && (
+            <SkuPerformanceTable kind="limited" rows={limited} {...comparison} />
+          )}
+          {!productCount && (
+            <p className="insights-panel">
+              These responses have no matching products in the current catalog.
+            </p>
+          )}
+        </div>
       </section>
-
-      <section className="insights-zone" aria-labelledby="zone-sku">
-        <h2 id="zone-sku" className="insights-zone-title">
-          SKU performance
-        </h2>
-
-        <motion.div
-          className="insights-panel insights-panel--wide"
-          variants={STAGGER_ITEM}
-          initial="hidden"
-          animate="show"
-        >
-          <div className="insights-panel-head">
-            <div>
-              <h3 className="insights-panel-title">Top performers</h3>
-              <p className="insights-panel-desc">
-                Purchase intent at or above the {topSplit.storeConversionRate}% store
-                average, ranked by estimated value of “Yes” responses.
-              </p>
-            </div>
-            <PeriodSelector
-              value={topPeriod}
-              onChange={setTopPeriod}
-              ariaLabel="Top performers period"
-            />
+      <div className="report-columns">
+        <section className="insights-panel category-panel" aria-labelledby="categories-title">
+          <h2 id="categories-title" className="insights-panel-title">
+            Browse by category
+          </h2>
+          <div className="category-line category-labels">
+            <span>Category</span>
+            <span>Try-ons</span>
+            <span>Purchase intent</span>
           </div>
-          <SkuPerformanceTable kind="top" rows={topSplit.top} />
-        </motion.div>
-
-        <motion.div
-          className="insights-panel insights-panel--wide"
-          variants={STAGGER_ITEM}
-          initial="hidden"
-          animate="show"
-        >
-          <div className="insights-panel-head">
-            <div>
-              <h3 className="insights-panel-title">Worst performers</h3>
-              <p className="insights-panel-desc">
-                Purchase intent below the {worstSplit.storeConversionRate}% store
-                average, ranked by estimated value of “No” responses.
-              </p>
-            </div>
-            <PeriodSelector
-              value={worstPeriod}
-              onChange={setWorstPeriod}
-              ariaLabel="Worst performers period"
-            />
-          </div>
-          <SkuPerformanceTable kind="worst" rows={worstSplit.worst} />
-        </motion.div>
-      </section>
+          {categories.map(({ node, stats }) => (
+            <Link key={node.id} to={catalogHref([node]) + search} className="category-line">
+              <strong>{node.label}</strong>
+              <span>
+                {stats.responses}
+                <span className="visually-hidden"> try-ons</span>
+              </span>
+              {stats.responses ? (
+                <span className="category-rate">
+                  <Meter value={stats.purchaseRate} />
+                  {stats.purchaseRate}%<span className="visually-hidden"> purchase intent</span>
+                </span>
+              ) : (
+                <span>—</span>
+              )}
+            </Link>
+          ))}
+        </section>
+        <TryOnVolumeChart rows={rows} period={period} asOf={asOf} />
+      </div>
+      <ValueNote rows={rows} />
     </>
   );
 }

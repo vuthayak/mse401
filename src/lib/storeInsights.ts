@@ -1,5 +1,6 @@
 import type { AttributeKey } from '../types/survey';
 import {
+  CATALOG_TAXONOMY,
   ancestryLabel,
   catalogHref,
   entriesAtLevel,
@@ -15,9 +16,9 @@ import {
   unhappyForAttribute,
   type SurveyCInsightRow,
 } from './fetchSurveyCInsights';
-import { ATTRIBUTE_DISPLAY } from './surveyCInsights';
+import { ATTRIBUTE_DISPLAY, summarizeItemSubset } from './surveyCInsights';
 
-const LOW_SAMPLE_TRY_ONS = 5;
+export const LOW_SAMPLE_TRY_ONS = 5;
 
 const currency = new Intl.NumberFormat('en-CA', {
   style: 'currency',
@@ -32,7 +33,7 @@ function roundPct(n: number): number {
   return Math.round(n * 1000) / 10;
 }
 
-/** Adjustable reporting periods shared by dashboard cards and the chart. */
+/** Reporting periods shared by the dashboard, catalog details and exports. */
 export type InsightsPeriod = '7d' | '1m' | '3m' | 'all';
 
 export const PERIOD_OPTIONS: ReadonlyArray<{
@@ -40,18 +41,18 @@ export const PERIOD_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { id: '7d', label: '7 days' },
-  { id: '1m', label: '1 month' },
-  { id: '3m', label: '3 months' },
+  { id: '1m', label: '30 days' },
+  { id: '3m', label: '90 days' },
   { id: 'all', label: 'All time' },
 ];
 
-export const DEFAULT_PERIOD: InsightsPeriod = '1m';
+export const DEFAULT_PERIOD: InsightsPeriod = 'all';
 
-/** Lowercase phrasing for KPI hints, e.g. "past month". */
+/** Lowercase phrasing for KPI hints. */
 export const PERIOD_HINTS: Record<InsightsPeriod, string> = {
   '7d': 'past 7 days',
-  '1m': 'past month',
-  '3m': 'past 3 months',
+  '1m': 'past 30 days',
+  '3m': 'past 90 days',
   all: 'all time',
 };
 
@@ -168,17 +169,17 @@ export const HEALTH_NOTE =
  * heuristics over survey signal, not learned recommendations.
  */
 const WEAKNESS_ACTIONS: Record<AttributeKey, string> = {
-  fabric: 'Review fabric spec with the vendor; add a hand-feel callout at the rack',
-  fit: 'Re-check size grading and post fit guidance in the fitting room',
-  colour: 'Rotate this colourway out; feature better-received variants',
-  price: 'Test a promotion or reprice against comparable items',
+  fabric: 'Ask shoppers what they would change about the fabric.',
+  fit: 'Check which sizes shoppers find too loose or too tight.',
+  colour: 'Compare feedback across colours before changing the selection.',
+  price: 'Compare the price with similar items in the store.',
 };
 
 const STRENGTH_ACTIONS: Record<AttributeKey, string> = {
-  fabric: 'Lead with the fabric story in merchandising and signage',
-  fit: 'Hold the current fit; extend the size run',
-  colour: 'Expand this colourway across sizes and adjacent SKUs',
-  price: 'Protect the price point; avoid discounting',
+  fabric: 'Highlight how the fabric feels on the product sign.',
+  fit: 'Check that popular sizes are in stock.',
+  colour: 'Feature well-rated colours on the rack.',
+  price: 'Check how customers rate the price of similar items.',
 };
 
 export function suggestedAction(
@@ -187,12 +188,12 @@ export function suggestedAction(
   tryOns: number,
 ): string {
   if (tryOns < LOW_SAMPLE_TRY_ONS) {
-    return 'Low sample — keep collecting responses before acting';
+    return 'Collect more responses before making changes.';
   }
   if (!driver) {
     return kind === 'top'
-      ? 'Maintain current assortment'
-      : 'No clear driver yet — review in store';
+      ? 'Keep tracking what shoppers like.'
+      : 'Ask shoppers what held them back.';
   }
   return kind === 'top'
     ? STRENGTH_ACTIONS[driver.attribute]
@@ -270,15 +271,22 @@ export interface SkuPerformanceSplit {
   storeConversionRate: number;
 }
 
-/**
- * Split by purchase intent before ranking by estimated catalog value. This
- * prevents a high-volume, high-price SKU from leading both lists.
- *
- * Computes over the rows it is given — filter with `rowsInPeriod` first.
- */
+function rankByIntent(kind: 'top' | 'worst') {
+  return (a: SkuPerformance, b: SkuPerformance) => {
+    const aLow = a.tryOns < LOW_SAMPLE_TRY_ONS;
+    const bLow = b.tryOns < LOW_SAMPLE_TRY_ONS;
+    if (aLow !== bLow) return aLow ? 1 : -1;
+
+    // Compare exact rates before breaking ties by response count.
+    const difference = a.conversions * b.tryOns - b.conversions * a.tryOns;
+    return (kind === 'top' ? -difference : difference) || b.tryOns - a.tryOns;
+  };
+}
+
+/** Rank all rated styles in the supplied period, optionally limiting each group. */
 export function skuPerformanceSplit(
   rows: SurveyCInsightRow[],
-  limit = 3,
+  limit?: number,
 ): SkuPerformanceSplit {
   const byItem = new Map<string, SurveyCInsightRow[]>();
   for (const row of rows) {
@@ -300,29 +308,43 @@ export function skuPerformanceSplit(
   const storeConversionRate =
     storeTryOns === 0 ? 0 : roundPct(storeConversions / storeTryOns);
 
-  // Compare exact rates before display rounding. A zero-intent SKU cannot
-  // be a top performer, even when every survey in this period said no.
-  const atOrAboveAverage = (perf: SkuPerformance) =>
-    perf.conversions * storeTryOns >= storeConversions * perf.tryOns;
-  const top = all
-    .filter((perf) => perf.conversions > 0 && atOrAboveAverage(perf))
-    .sort(
-      (a, b) =>
-        b.realizedRevenue - a.realizedRevenue ||
-        b.conversionRate - a.conversionRate,
-    )
-    .slice(0, limit);
+  const top: SkuPerformance[] = [];
+  const worst: SkuPerformance[] = [];
+  for (const perf of all) {
+    // Keep all-No periods in the issue group even though every rate equals 0%.
+    if (
+      perf.conversions > 0 &&
+      perf.conversions * storeTryOns >= storeConversions * perf.tryOns
+    ) {
+      top.push(perf);
+    } else {
+      worst.push(perf);
+    }
+  }
 
-  const worst = all
-    .filter((perf) => !atOrAboveAverage(perf))
-    .sort(
-      (a, b) =>
-        b.unrealizedRevenue - a.unrealizedRevenue ||
-        a.conversionRate - b.conversionRate,
-    )
-    .slice(0, limit);
+  return {
+    top: top.sort(rankByIntent('top')).slice(0, limit),
+    worst: worst.sort(rankByIntent('worst')).slice(0, limit),
+    storeConversionRate,
+  };
+}
 
-  return { top, worst, storeConversionRate };
+/** Keep the on-screen comparison and exported sections in the same order. */
+export function productReport(rows: SurveyCInsightRow[]) {
+  const split = skuPerformanceSplit(rows);
+  const products = [...split.top, ...split.worst];
+  const categories = CATALOG_TAXONOMY.map((node) => ({
+    node, stats: summarizeItemSubset(rows, leafItemIds(node)),
+  })).sort((a, b) => b.stats.responses - a.stats.responses);
+  return {
+    storeConversionRate: split.storeConversionRate,
+    productCount: products.length,
+    top: split.top.filter((product) => product.tryOns >= LOW_SAMPLE_TRY_ONS),
+    worst: split.worst.filter((product) => product.tryOns >= LOW_SAMPLE_TRY_ONS),
+    limited: products.filter((product) => product.tryOns < LOW_SAMPLE_TRY_ONS)
+      .sort((a, b) => b.tryOns - a.tryOns),
+    categories,
+  };
 }
 
 export function driverLabel(driver: AttributeDriver | null): string {
@@ -381,7 +403,7 @@ function monthStartKey(date: Date): string {
   );
 }
 
-function periodCutoff(period: InsightsPeriod, now: Date): Date | null {
+export function periodCutoff(period: InsightsPeriod, now: Date): Date | null {
   const today = utcDayStart(now);
   switch (period) {
     case '7d':

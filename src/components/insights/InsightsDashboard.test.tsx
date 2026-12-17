@@ -1,72 +1,69 @@
 import { Route, Routes } from 'react-router-dom';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExportSheet } from '../../lib/exportInsights';
 import { makeInsightFact } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { CategoryPage } from './CategoryPage';
 import { InsightsHome } from './InsightsHome';
 import { InsightsLayout } from './InsightsLayout';
 
-vi.mock('motion/react', async () => import('../../test/mocks/motion'));
-
 const fetchSurveyCInsights = vi.fn();
-const downloadInsightsWorkbook = vi.fn();
+const downloadInsightsWorkbook = vi.fn<(sheets: ExportSheet[], filename: string) => void>();
 
 vi.mock('../../lib/fetchSurveyCInsights', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../lib/fetchSurveyCInsights')>();
+  const actual = await importOriginal<typeof import('../../lib/fetchSurveyCInsights')>();
   return {
     ...actual,
-    fetchSurveyCInsights: (...args: unknown[]) =>
-      fetchSurveyCInsights(...args),
+    fetchSurveyCInsights: (...args: unknown[]) => fetchSurveyCInsights(...args),
   };
 });
 
 vi.mock('../../lib/exportInsights', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../lib/exportInsights')>();
+  const actual = await importOriginal<typeof import('../../lib/exportInsights')>();
   return {
     ...actual,
-    downloadInsightsWorkbook: (...args: unknown[]) =>
+    downloadInsightsWorkbook: (...args: [ExportSheet[], string]) =>
       downloadInsightsWorkbook(...args),
   };
 });
 
 const NOW_ISO = '2026-07-25T00:00:00.000Z';
 
-const FIXTURE = [
-  makeInsightFact({
-    selected_item: 'nike-windrunner-black-m',
-    created_at: NOW_ISO,
-    intent: 'YES',
-    fabric: 5,
-    fit: 5,
-    colour: 4,
-    price: 4,
-    response_count: 4,
-  }),
-  makeInsightFact({
-    selected_item: 'essential-zip-hoodie-black-m',
-    created_at: NOW_ISO,
-    intent: 'NO',
-    fabric: 2,
-    fit: 1,
-    colour: 3,
-    price: 2,
-    response_count: 6,
-  }),
-  makeInsightFact({
-    selected_item: 'waterloo-zip-hoodie-heather-grey-m',
-    created_at: '2026-06-01T00:00:00.000Z',
-    intent: 'YES',
-    fabric: 4,
-    fit: 4,
-    colour: 5,
-    price: 3,
-    response_count: 3,
-  }),
-];
+const NIKE_RATING = {
+  selected_item: 'nike-windrunner-black-m',
+  created_at: NOW_ISO,
+  intent: 'YES',
+  fabric: 5,
+  fit: 5,
+  colour: 4,
+  price: 4,
+  response_count: 5,
+} as const;
+const NIKE = makeInsightFact(NIKE_RATING);
+const ESSENTIAL = makeInsightFact({
+  selected_item: 'essential-zip-hoodie-black-m',
+  created_at: NOW_ISO,
+  intent: 'NO',
+  fabric: 2,
+  fit: 1,
+  colour: 3,
+  price: 2,
+  response_count: 6,
+});
+const WATERLOO = makeInsightFact({
+  selected_item: 'waterloo-zip-hoodie-heather-grey-m',
+  created_at: '2026-06-01T00:00:00.000Z',
+  intent: 'YES',
+  fabric: 4,
+  fit: 4,
+  colour: 5,
+  price: 3,
+  response_count: 3,
+});
+const FIXTURE = [WATERLOO, NIKE, ESSENTIAL];
+const ESSENTIAL_PATH = '/insights/c/hoodies/zip-hoodies/essential-zip-hoodie';
 
 function renderInsights(route = '/insights') {
   return renderWithProviders(
@@ -85,144 +82,293 @@ beforeEach(() => {
   vi.setSystemTime(new Date(NOW_ISO));
   vi.clearAllMocks();
   fetchSurveyCInsights.mockResolvedValue({ status: 'ok', rows: FIXTURE });
-  downloadInsightsWorkbook.mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
+function periodOption(name: string) {
+  return within(screen.getByRole('radiogroup', { name: 'Reporting period' })).getByRole('radio', {
+    name,
+  });
+}
+
+function exportButton() {
+  return screen.getByRole('button', { name: 'Export CSV' });
+}
+
 describe('Insights layout load states', () => {
-  it('shows loading, skipped, error, empty, and recovers via Refresh', async () => {
+  it('disables exports until a successful refresh brings back feedback', async () => {
     const user = userEvent.setup();
     let resolveLoad: (value: unknown) => void = () => undefined;
-    fetchSurveyCInsights.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveLoad = resolve;
-        }),
-    );
+    fetchSurveyCInsights
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoad = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ status: 'error', message: 'rpc failed' })
+      .mockResolvedValueOnce({ status: 'ok', rows: [] });
 
     renderInsights();
-    expect(
-      screen.getByText('Loading Survey C responses…'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading fitting-room feedback');
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    expect(refresh).toBeDisabled();
+    expect(exportButton()).toBeDisabled();
 
     resolveLoad({ status: 'skipped', reason: 'not_configured' });
-    expect(
-      await screen.findByText(/Supabase not configured/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('no store connection configured');
+    await user.click(refresh);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load insights');
+    expect(exportButton()).toBeDisabled();
+    await user.click(refresh);
+    expect(screen.getByRole('status')).toHaveTextContent('No feedback yet');
+    expect(exportButton()).toBeDisabled();
 
-    fetchSurveyCInsights.mockResolvedValueOnce({
-      status: 'error',
-      message: 'rpc failed',
-    });
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
-    expect(
-      await screen.findByText(/Could not load insights/i),
-    ).toBeInTheDocument();
+    await user.click(refresh);
+    expect(screen.getByRole('heading', { name: 'Store overview' })).toBeVisible();
+    expect(screen.getByText('8 of 14 intended to buy')).toBeVisible();
+    expect(exportButton()).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 
-    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [] });
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
-    expect(
-      await screen.findByText(/No Survey C responses yet/i),
-    ).toBeInTheDocument();
+  it('keeps the previous report on a failed refresh, then replaces it on recovery', async () => {
+    const user = userEvent.setup();
+    renderInsights('/insights?period=1m');
+    await screen.findByText('5 of 11 intended to buy');
+    fetchSurveyCInsights
+      .mockResolvedValueOnce({ status: 'error', message: 'rpc failed' })
+      .mockResolvedValueOnce({ status: 'ok', rows: [NIKE] });
 
-    fetchSurveyCInsights.mockResolvedValueOnce({
-      status: 'ok',
-      rows: FIXTURE,
-    });
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
-    await screen.findByRole('heading', { name: 'Executive summary' });
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    await user.click(refresh);
+    expect(screen.getByRole('alert')).toHaveTextContent('Showing the last successful report');
+    expect(screen.getByText('5 of 11 intended to buy')).toBeVisible();
+    await user.click(refresh);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('5 of 5 intended to buy')).toBeVisible();
+    expect(periodOption('30 days')).toBeChecked();
+  });
+
+  it('offers all time when a shorter period is empty', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [WATERLOO] });
+    renderInsights('/insights?period=7d');
+    await screen.findByText('No feedback in this period.');
+    expect(exportButton()).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Show all time' }));
+    expect(periodOption('All time')).toBeChecked();
+    expect(screen.getByText('3 of 3 intended to buy')).toBeVisible();
+    expect(exportButton()).toBeEnabled();
+  });
+
+  it('recovers from an invalid catalog link without dropping the period', async () => {
+    const user = userEvent.setup();
+    renderInsights('/insights/c/unknown?period=1m');
+    expect(screen.getByRole('heading', { name: 'Product not found' })).toBeVisible();
+    expect(exportButton()).toBeDisabled();
+    await user.click(screen.getByRole('link', { name: 'Back to overview' }));
+    await screen.findByText('5 of 11 intended to buy');
+    expect(periodOption('30 days')).toBeChecked();
   });
 });
 
-describe('FR-05a (MVP built) - try-on count and conversion per SKU', () => {
-  it('shows try-ons and stated purchase intent on both SKU tables', async () => {
+describe('FR-05a / FR-05b - try-ons, purchase intent and drivers by style', () => {
+  it('shows rated products with their response counts, intent and top drivers', async () => {
     renderInsights();
-    await screen.findByText('Top performers');
-    expect(screen.getByText('Worst performers')).toBeTruthy();
-    expect(screen.getAllByRole('table').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Try-ons').length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('columnheader', { name: 'Purchase intent' })).toHaveLength(2);
+    const top = within(await screen.findByRole('table', { name: 'At or above average' }));
+    const below = within(screen.getByRole('table', { name: 'Below average' }));
+    expect(top.getByRole('columnheader', { name: 'Top strength' })).toBeVisible();
+    expect(below.getByRole('columnheader', { name: 'Top issue' })).toBeVisible();
+    const nike = top.getByRole('row', { name: /Nike Windrunner/ });
+    expect(nike).toHaveTextContent('5 try-ons');
+    expect(within(nike).getByRole('cell', { name: '100%' })).toBeVisible();
+    expect(nike).toHaveTextContent('Fabric');
+    const hoodie = below.getByRole('row', { name: /Essential Full-Zip Hoodie/ });
+    expect(hoodie).toHaveTextContent('6 try-ons');
+    expect(within(hoodie).getByRole('cell', { name: '0%' })).toBeVisible();
+    expect(hoodie).toHaveTextContent('Fit');
   });
-});
 
-describe('FR-05b (MVP built) - top-rejected attributes per SKU', () => {
-  it('reports a top issue from No responses', async () => {
-    renderInsights();
-    await screen.findByRole('heading', { name: 'Worst performers' });
-    expect(screen.getByText('Top issue')).toBeInTheDocument();
-  });
-
-  it('shows the top three issues in the SKU drill-down, with fit first on severity', async () => {
-    renderInsights('/insights/c/hoodies/zip-hoodies/essential-zip-hoodie');
-    await screen.findByRole('heading', { name: 'Attribute health' });
-    const issues = screen.getAllByText(/100% of “No”$/);
-    expect(issues).toHaveLength(3);
-    expect(issues.map((issue) => issue.previousElementSibling?.textContent))
-      .toEqual(['Fit', 'Fabric', 'Price']);
-    expect(screen.getByText(/reported a loose or tight fit/)).toBeInTheDocument();
-  });
-});
-
-describe('FR-05c (Built) - filter by date range and product category', () => {
-  it('updates executive KPIs when the period radiogroup changes and drills into a category', async () => {
+  it('keeps limited feedback separate from ranked products', async () => {
     const user = userEvent.setup();
     renderInsights();
-    await screen.findByRole('heading', { name: 'Executive summary' });
-
-    const period = screen.getByRole('radiogroup', {
-      name: 'Executive summary period',
-    });
-    await user.click(within(period).getByRole('radio', { name: 'All time' }));
-
-    expect(
-      await screen.findByRole('heading', { name: 'Browse by category' }),
-    ).toBeInTheDocument();
-
-    const drill = screen.getAllByRole('link', { name: /Drill down/i })[0];
-    await user.click(drill);
-
-    await waitFor(() => {
-      expect(screen.getByRole('navigation', { name: 'Catalog navigation' })).toBeInTheDocument();
-    });
+    const limited = await screen.findByRole('table', { name: 'Limited feedback' });
+    const waterloo = screen.getByRole('link', { name: /Waterloo Zip Hoodie/ });
+    expect(limited).toContainElement(waterloo);
+    expect(waterloo).toHaveTextContent('3 try-ons');
+    await user.click(exportButton());
+    const [sheets] = downloadInsightsWorkbook.mock.calls[0];
+    const groups = sheets.slice(3);
+    expect(groups.map((sheet) => sheet.name)).toEqual([
+      'At or above average',
+      'Below average',
+      'Limited feedback',
+    ]);
+    expect(groups.map((sheet) => sheet.rows.slice(5).map((row) => row[0]))).toEqual([
+      ['Nike Windrunner Windbreaker'],
+      ['Essential Full-Zip Hoodie'],
+      ['University of Waterloo Zip Hoodie'],
+    ]);
   });
 
-  it.todo('adds a date-range filter on the category drill-down page');
+  it('lets users expand a ranking and includes hidden products in the export', async () => {
+    const user = userEvent.setup();
+    const rows = [
+      'nike-windrunner-black-m',
+      'essential-zip-hoodie-black-m',
+      'waterloo-zip-hoodie-heather-grey-m',
+      'chevrolet-graphic-jersey-maroon-m',
+    ].map((selected_item) => makeInsightFact({ ...NIKE_RATING, selected_item }));
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows });
+    renderInsights();
+    const top = within(await screen.findByRole('table', { name: 'At or above average' }));
+    expect(top.getAllByRole('link')).toHaveLength(3);
+    await user.click(exportButton());
+    const [sheets] = downloadInsightsWorkbook.mock.calls[0];
+    const ranked = sheets.find((sheet) => sheet.name === 'At or above average')!;
+    expect(ranked.rows).toContainEqual(expect.arrayContaining(['Chevrolet Graphic Jersey Tee']));
+    await user.click(screen.getByRole('button', { name: 'Show all 4 products' }));
+    expect(top.getAllByRole('link')).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(top.getAllByRole('link')).toHaveLength(3);
+  });
+
+  it('shows issues without claiming that zero intent is below a zero average', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [ESSENTIAL] });
+    renderInsights();
+    await screen.findByRole('heading', { name: 'No purchase intent' });
+    expect(screen.getByRole('row', { name: /Essential Full-Zip Hoodie/ })).toHaveTextContent('Fit');
+    expect(screen.queryByRole('heading', { name: 'Below average' })).toBeNull();
+    await user.click(exportButton());
+    const [sheets] = downloadInsightsWorkbook.mock.calls[0];
+    expect(sheets.slice(3).map((sheet) => sheet.name)).toEqual(['No purchase intent']);
+  });
 });
 
-describe('FR-02c (Built, logic complete) - conversion by item and date range', () => {
-  it('identifies intent estimates and avoids claiming actual sales', async () => {
+describe('FR-05c - filter by date range and product category', () => {
+  it('applies one period to store metrics, chart, categories and ranked styles', async () => {
+    const user = userEvent.setup();
     renderInsights();
-    await screen.findByRole('heading', { name: 'Executive summary' });
-    expect(screen.getByText('4 of 10 intended to buy')).toBeInTheDocument();
+    await screen.findByText('8 of 14 intended to buy');
+    expect(periodOption('All time')).toBeChecked();
+    expect(screen.getByRole('link', { name: /Hoodies/ })).toHaveTextContent('9 try-ons');
+    await user.click(periodOption('30 days'));
+    expect(screen.getByText('5 of 11 intended to buy')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Jul 25, 11 try-ons · 5 yes · 6 no');
+    expect(screen.getByRole('link', { name: /Hoodies/ })).toHaveTextContent('6 try-ons');
+    expect(screen.queryByText(/Waterloo Zip Hoodie/)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Limited feedback' })).toBeNull();
+
+    await user.click(screen.getByRole('link', { name: /Essential Full-Zip Hoodie/ }));
+    expect(screen.getByRole('heading', { name: 'Essential Full-Zip Hoodie' })).toHaveFocus();
+    expect(periodOption('30 days')).toBeChecked();
+    expect(fetchSurveyCInsights).toHaveBeenCalledTimes(1);
+  });
+
+  it('can change the date range in a category and return with that filter', async () => {
+    const user = userEvent.setup();
+    renderInsights('/insights?period=1m');
+    await screen.findByText('5 of 11 intended to buy');
+    await user.click(screen.getByRole('link', { name: /Hoodies/ }));
+    expect(screen.getByRole('heading', { name: 'Hoodies' })).toHaveFocus();
+    expect(periodOption('30 days')).toBeChecked();
+    expect(screen.getByText('0 of 6 intended to buy')).toBeVisible();
+    await user.click(periodOption('All time'));
+    expect(screen.getByText('3 of 9 intended to buy')).toBeVisible();
+    const nav = screen.getByRole('navigation', { name: 'Catalog navigation' });
+    await user.click(within(nav).getByRole('link', { name: 'Overview' }));
+    expect(screen.getByText('8 of 14 intended to buy')).toBeVisible();
+    expect(periodOption('All time')).toBeChecked();
+  });
+
+  it('keeps the period through sizes and breadcrumbs, including an unrated size', async () => {
+    const user = userEvent.setup();
+    renderInsights(ESSENTIAL_PATH + '?period=7d');
+    const sizes = await screen.findByRole('table', { name: 'Colours and sizes' });
+    await user.click(within(sizes).getByRole('link', { name: 'Black · S' }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'No feedback for Black · S in this period.',
+    );
+    expect(screen.queryByRole('table', { name: 'Attribute ratings' })).toBeNull();
+    const nav = screen.getByRole('navigation', { name: 'Catalog navigation' });
+    await user.click(within(nav).getByRole('link', { name: 'Essential Full-Zip Hoodie' }));
+    await user.click(screen.getByRole('link', { name: /Black · M/ }));
+    expect(screen.getByRole('heading', { name: 'Black · M' })).toHaveFocus();
+    expect(screen.getByText('0 of 6 intended to buy')).toBeVisible();
+    expect(periodOption('7 days')).toBeChecked();
+  });
+});
+
+describe('FR-02c - purchase intent by item and date range', () => {
+  it('identifies intent estimates and avoids claiming actual sales', async () => {
+    renderInsights('/insights?period=1m');
+    await screen.findByText('5 of 11 intended to buy');
     expect(screen.getByText(/Sales are unverified/)).toBeInTheDocument();
     expect(screen.queryByText(/lost revenue|realized revenue/i)).toBeNull();
     expect(screen.getAllByRole('columnheader', { name: 'Purchase intent' })).toHaveLength(2);
   });
 
-  it.todo(
-    'derives conversion from POS purchase matches rather than survey purchase intent',
-  );
+  it.todo('derives conversion from POS purchase matches rather than survey purchase intent');
 });
 
-describe('FR-08a (MVP built) - rank attributes by rejection frequency', () => {
+describe('FR-08a - rank attributes by rejection frequency', () => {
   it('shows the live price only on variations represented in the aggregate data', async () => {
     fetchSurveyCInsights.mockResolvedValueOnce({
-      status: 'ok', rows: [{ ...FIXTURE[0], unit_price: 91.25 }],
+      status: 'ok',
+      rows: [makeInsightFact({ ...NIKE_RATING, unit_price: 91.25, response_count: 4 })],
     });
     renderInsights('/insights/c/jackets/windbreakers/nike-windrunner');
     await screen.findByText('$91.25');
     expect(screen.getByText('$365 for “Yes”')).toBeInTheDocument();
     expect(screen.queryByText('$120')).toBeNull();
+    expect(screen.getByText(/Limited feedback/)).toBeVisible();
+    expect(screen.queryByText('What to check')).toBeNull();
   });
 
-  it('shows attribute health with mean and issue rate on category pages', async () => {
+  it('distinguishes positive ratings, issues among No and issues overall', async () => {
+    const user = userEvent.setup();
     renderInsights('/insights/c/hoodies');
-    await screen.findByText('Attribute health');
-    expect(screen.getByText('Fabric')).toBeTruthy();
-    expect(screen.getAllByText(/% issues overall/i).length).toBeGreaterThan(0);
+    const ratings = within(await screen.findByRole('table', { name: 'Attribute ratings' }));
+    expect(ratings.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'Attribute',
+      'Positive among Yes',
+      'Issues among No',
+      'Issues overall',
+      'Score / 5',
+    ]);
+    const fabric = ratings.getByRole('row', { name: /Fabric/ });
+    expect(
+      within(fabric)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['100%', '100%', '66.7%', '2.7']);
+    await user.click(exportButton());
+    const [[summary, attributes]] = downloadInsightsWorkbook.mock.calls[0];
+    expect(summary.rows).toContainEqual([
+      'Top strength among “Yes”',
+      'Colour',
+      '100% positive among 3 “Yes”',
+    ]);
+    expect(attributes.name).toBe('Attribute ratings');
+    expect(attributes.rows).toContainEqual(['Fabric', '100%', '100%', '66.7%', 2.7, 3, 6, 6]);
+  });
+
+  it('ranks tied issues by severity and keeps attributes with no issues', async () => {
+    renderInsights(ESSENTIAL_PATH);
+    const ratings = within(await screen.findByRole('table', { name: 'Attribute ratings' }));
+    expect(ratings.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual([
+      'Fit',
+      'Fabric',
+      'Price',
+      'Colour',
+    ]);
+    expect(ratings.getByRole('row', { name: /Fit/ })).toHaveAccessibleName('Fit — 100% 100% 1.0');
+    expect(ratings.getByRole('row', { name: /Colour/ })).toHaveAccessibleName('Colour — 0% 0% 3.0');
+    expect(screen.getByText(/too loose or too tight/)).toBeVisible();
   });
 
   it('ranks SKU issues by frequency among No responses and exports the same order', async () => {
@@ -230,52 +376,57 @@ describe('FR-08a (MVP built) - rank attributes by rejection frequency', () => {
     fetchSurveyCInsights.mockResolvedValueOnce({
       status: 'ok',
       rows: [
-        FIXTURE[1],
+        ESSENTIAL,
         makeInsightFact({
-          selected_item: FIXTURE[1].selected_item, created_at: NOW_ISO,
-          intent: 'NO', fabric: 4, colour: 4, price: 1, fit: 3, response_count: 2,
+          selected_item: ESSENTIAL.selected_item,
+          created_at: NOW_ISO,
+          intent: 'NO',
+          fabric: 4,
+          colour: 4,
+          price: 1,
+          fit: 3,
+          response_count: 2,
         }),
       ],
     });
-    renderInsights('/insights/c/hoodies/zip-hoodies/essential-zip-hoodie');
-    await screen.findByText('Attribute health');
-    expect(screen.getByText(/100% of “No”$/).previousElementSibling).toHaveTextContent('Price');
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    renderInsights(ESSENTIAL_PATH);
+    const ratings = within(await screen.findByRole('table', { name: 'Attribute ratings' }));
+    const order = ratings.getAllByRole('rowheader').map((cell) => cell.textContent);
+    expect(order).toEqual(['Price', 'Fit', 'Fabric', 'Colour']);
+    expect(ratings.getByRole('row', { name: /Price/ })).toHaveTextContent('100%');
+    await user.click(exportButton());
     const [sheets] = downloadInsightsWorkbook.mock.calls[0];
-    expect(sheets[1].rows.slice(-4).map((row: string[]) => row[0]))
-      .toEqual(['Price', 'Fit', 'Fabric', 'Colour']);
+    expect(sheets[1].rows.slice(-4).map((row) => row[0])).toEqual(order);
   });
 });
 
-describe('FR-08b / FR-12 (Built) - export CSV with current filters', () => {
-  // FR-12 acceptance criteria: CSV or PDF. CSV alone satisfies the "or".
-  // No PDF export path exists in the codebase.
-  it('exports a dated CSV workbook reflecting the current view', async () => {
+describe('FR-08b / FR-12 - export CSV with current filters', () => {
+  it('exports the selected period on the overview and again after drilling down', async () => {
     const user = userEvent.setup();
     renderInsights();
-    await screen.findByRole('heading', { name: 'Executive summary' });
-
-    const exportBtn = screen.getByRole('button', { name: 'Export' });
-    await waitFor(() => {
-      expect(exportBtn).toBeEnabled();
-    });
-    await user.click(exportBtn);
-
-    await waitFor(() => {
-      expect(downloadInsightsWorkbook).toHaveBeenCalled();
-    });
-    const [sheets, filename] = downloadInsightsWorkbook.mock.calls[0] as [
-      { name: string }[],
-      string,
-    ];
-    expect(sheets.map((s) => s.name)).toEqual([
+    await screen.findByText('8 of 14 intended to buy');
+    await user.click(periodOption('30 days'));
+    await user.click(exportButton());
+    const [home, filename] = downloadInsightsWorkbook.mock.calls[0];
+    expect(home.map((s) => s.name)).toEqual([
       'Executive summary',
       'Try-on volume',
       'Browse by category',
-      'Top performers',
-      'Worst performers',
+      'At or above average',
+      'Below average',
     ]);
-    expect(filename).toMatch(/^fitting-room-insights-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(filename).toBe('fitting-room-insights-2026-07-25.csv');
+    expect(home[0].rows).toContainEqual(['Purchase intent', '45.5%', '5 of 11 intended to buy']);
+    expect(home[2].rows).toContainEqual(['Hoodies', 6, '0%']);
+
+    await user.click(screen.getByRole('link', { name: /Hoodies/ }));
+    await user.click(exportButton());
+    const [detail, detailFilename] = downloadInsightsWorkbook.mock.calls[1];
+    expect(detailFilename).toBe('fitting-room-insights-hoodies-2026-07-25.csv');
+    expect(detail[0].rows).toContainEqual(['Purchase intent', '0%', '0 intended to buy']);
+    for (const sheet of [...home, ...detail]) {
+      expect(sheet.rows).toContainEqual(['Period: 30 days']);
+    }
   });
 });
 

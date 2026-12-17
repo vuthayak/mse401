@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeInsightFact } from '../test/fixtures';
+import type { SurveyCInsightRow } from './fetchSurveyCInsights';
 import {
   driverLabel,
   formatCurrency,
@@ -86,12 +87,12 @@ describe('rowsInPeriod', () => {
     }
   });
 
-  it('filters to the last month', () => {
+  it('filters to the last 30 days', () => {
     const rows = rowsInPeriod(FIXTURE, '1m', NOW);
     expect(rows).toHaveLength(3);
   });
 
-  it('filters to the last 3 months', () => {
+  it('filters to the last 90 days', () => {
     const rows = rowsInPeriod(FIXTURE, '3m', NOW);
     expect(rows).toHaveLength(4);
   });
@@ -188,6 +189,48 @@ describe('list price estimates', () => {
 });
 
 describe('skuPerformanceSplit', () => {
+  it.each(['top', 'worst'] as const)(
+    'ranks %s by sample size threshold, then intent, then response count',
+    (kind) => {
+      const favourable = kind === 'top' ? 'YES' : 'NO';
+      const opposite = kind === 'top' ? 'NO' : 'YES';
+      const rows: SurveyCInsightRow[] = [
+        { ...FIXTURE[0], intent: favourable, response_count: 4 },
+        { ...FIXTURE[0], intent: opposite, response_count: 1 },
+        { ...FIXTURE[1], intent: favourable, response_count: 8 },
+        { ...FIXTURE[1], intent: opposite, response_count: 2 },
+        { ...FIXTURE[2], intent: favourable, response_count: 3 },
+        { ...FIXTURE[2], intent: opposite, response_count: 2 },
+        { ...FIXTURE[3], intent: favourable, response_count: 4 },
+        { ...FIXTURE[4], intent: opposite, response_count: 24 },
+      ];
+      const ranked = skuPerformanceSplit(rows)[kind];
+      expect(ranked.map(({ node }) => node.id)).toEqual([
+        'essential-zip-hoodie',
+        'nike-windrunner',
+        'waterloo-zip-hoodie',
+        'chevrolet-graphic-jersey',
+      ]);
+      expect(skuPerformanceSplit(rows, 2)[kind]).toEqual(ranked.slice(0, 2));
+    },
+  );
+
+  it('shows every rated style in the issue group for an all-No period', () => {
+    const rows = FIXTURE.map((row) => ({ ...row, intent: 'NO' as const }));
+    const split = skuPerformanceSplit(rows);
+    expect(split.top).toEqual([]);
+    expect(split.worst).toHaveLength(rows.length);
+    expect(split.storeConversionRate).toBe(0);
+  });
+
+  it('includes every style at a positive store average in the top group', () => {
+    const rows = FIXTURE.map((row) => ({ ...row, intent: 'YES' as const }));
+    const split = skuPerformanceSplit(rows);
+    expect(split.top).toHaveLength(rows.length);
+    expect(split.worst).toEqual([]);
+    expect(split.storeConversionRate).toBe(100);
+  });
+
   it('compares rates before rounding and never lists a zero-intent SKU as top', () => {
     const nike = FIXTURE[0].selected_item;
     const rows = [
@@ -220,7 +263,7 @@ describe('suggestedAction', () => {
   it('asks to keep collecting when sample is low', () => {
     expect(
       suggestedAction({ attribute: 'fit', share: 80 }, 'worst', 2),
-    ).toBe('Low sample — keep collecting responses before acting');
+    ).toBe('Collect more responses before making changes.');
   });
 
   it('maps a rejection driver to a merchandising action', () => {

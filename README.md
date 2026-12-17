@@ -80,6 +80,12 @@ Each lookup gets two attempts of up to two seconds with a short delay between th
 
 ## Interpreting insights
 
+Product insights opens on **All time**. Choose **7 days**, **30 days** or **90 days** to change the whole report, including product details and the CSV. The period travels with links and uses UTC calendar days through the most recent refresh.
+
+Products with five or more rated try-ons are grouped by purchase intent relative to the store average. Within each group the largest differences appear first. Ties favour higher response counts. **Limited feedback** lists products with fewer than five responses separately. The five-response rule only controls grouping. It does not establish statistical significance. The store average includes every response in the period. When every answer is No, the ranked products appear under **No purchase intent**.
+
+Open a product to compare positive ratings among Yes responses with issues among No responses, then check individual colours and sizes. The CSV includes products hidden by the initial three-row display limit.
+
 The dashboard pages through [aggregates](supabase/add-insights-aggregates.sql) by UTC day, variation and purchase intent. A try-on here means a submitted Survey C item. Intent is self-reported. Dollar amounts estimate value at **current catalog list prices**, including for older responses. There is no point-of-sale feed.
 
 Fit health scores each answer before aggregation. The centre scores 5, either adjacent rating scores 3 and either extreme scores 1. Opposite fit problems therefore cannot average into a perfect fit. The category tree in [catalogTaxonomy.ts](src/lib/catalogTaxonomy.ts) corresponds to the demo assortment. Update it when extending the catalog.
