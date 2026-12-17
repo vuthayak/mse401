@@ -81,7 +81,13 @@ export function ReportSummary({ rows, context }: { rows: SurveyCInsightRow[]; co
   );
 }
 
-export function ValueNote({ rows }: { rows: SurveyCInsightRow[] }) {
+export function ValueNote({
+  rows,
+  comparison = false,
+}: {
+  rows: SurveyCInsightRow[];
+  comparison?: boolean;
+}) {
   const { realized, unrealized } = revenueFor(rows);
   return (
     <footer className="report-notes">
@@ -91,17 +97,19 @@ export function ValueNote({ rows }: { rows: SurveyCInsightRow[] }) {
         <span>{formatCurrency(unrealized)} for “No”</span>
       </p>
       <p>{VALUE_NOTE}</p>
-      <details>
-        <summary>How ratings are counted</summary>
-        <p>
-          “Yes” and “No” refer to plans to buy the item today. A positive rating is 4 or 5, or “Just
-          right” for fit. {HEALTH_NOTE}
-        </p>
-        <p>
-          One response can flag several issues. The most frequent issue appears first, with lower
-          scores breaking ties.
-        </p>
-      </details>
+      {!comparison && (
+        <details>
+          <summary>How ratings are counted</summary>
+          <p>
+            “Yes” and “No” refer to plans to buy the item today. A positive rating is 4 or 5, or
+            “Just right” for fit. {HEALTH_NOTE}
+          </p>
+          <p>
+            One response can flag several issues. The most frequent issue appears first, with lower
+            scores breaking ties.
+          </p>
+        </details>
+      )}
     </footer>
   );
 }

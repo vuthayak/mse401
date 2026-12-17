@@ -83,9 +83,15 @@ Each lookup gets two attempts of up to two seconds with a short delay between th
 
 Product insights opens on **All time**. Choose **7 days**, **30 days** or **90 days** to change the whole report, including product details and the CSV. The period travels with links and uses UTC calendar days through the most recent refresh.
 
+The original view is the default. Turn on **Compare Yes & No** beside the title to see how positive and negative ratings differ between the two purchase-intent groups. The switch keeps the chosen product, period and feedback snapshot. Open the [comparison view](https://vuthayak.github.io/mse401/#/insights?view=compare) or read the [team guide to both dashboards](docs/product-insights-comparison.md) for worked examples, fit scoring and CSV details.
+
+### Original view
+
 Products with five or more rated try-ons are grouped by purchase intent relative to the store average. Within each group the largest differences appear first. Ties favour higher response counts. **Limited feedback** lists products with fewer than five responses separately. The five-response rule only controls grouping. It does not establish statistical significance. The store average includes every response in the period. When every answer is No, the ranked products appear under **No purchase intent**.
 
 Open a product to compare positive ratings among Yes responses with issues among No responses, then check individual colours and sizes. The CSV includes products hidden by the initial three-row display limit.
+
+### Shared data
 
 The dashboard pages through [aggregates](supabase/add-insights-aggregates.sql) by UTC day, variation and purchase intent. A try-on here means a submitted Survey C item. Intent is self-reported. Dollar amounts estimate value at **current catalog list prices**, including for older responses. There is no point-of-sale feed.
 

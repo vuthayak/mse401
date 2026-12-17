@@ -17,6 +17,7 @@ import {
   type InsightsPeriod,
 } from '../../lib/storeInsights';
 import { fetchSurveyCInsights, type SurveyCInsightRow } from '../../lib/fetchSurveyCInsights';
+import { buildComparisonSheets } from '../../lib/exportComparison';
 import {
   buildCategoryExportSheets,
   buildHomeExportSheets,
@@ -46,7 +47,7 @@ const dates = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
 });
 
-export function InsightsLayout() {
+export function InsightsLayout({ comparison }: { comparison: boolean }) {
   const [data, setData] = useState<{ rows: SurveyCInsightRow[]; asOf: Date; earliest: Date }>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,10 +68,16 @@ export function InsightsLayout() {
   const page = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    document.title = current ? title + ' — Product insights' : 'Product insights';
+    document.title =
+      (current ? title + ' — ' : '') +
+      'Product insights' +
+      (comparison ? ' · Compare Yes & No' : '');
+  }, [title, current, comparison]);
+
+  useLayoutEffect(() => {
     page.current?.scrollIntoView?.({ block: 'start' });
     heading.current?.focus({ preventScroll: true });
-  }, [pathname, title, current]);
+  }, [pathname]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,9 +111,22 @@ export function InsightsLayout() {
     setParams(nextParams, { replace: true });
   }
 
+  function toggleComparison() {
+    const next = new URLSearchParams(params);
+    if (comparison) next.delete('view');
+    else next.set('view', 'compare');
+    setParams(next, { replace: true });
+  }
+
   function exportReport() {
     if (!data || !path) return;
-    if (path.length) {
+    if (comparison) {
+      const filename = path.length ? categoryExportFilename(path) : homeExportFilename();
+      downloadInsightsWorkbook(
+        buildComparisonSheets(data.rows, path, period, data.asOf),
+        filename.replace('.csv', '-comparison.csv'),
+      );
+    } else if (path.length) {
       downloadInsightsWorkbook(
         buildCategoryExportSheets(data.rows, path, period, data.asOf),
         categoryExportFilename(path),
@@ -126,12 +146,24 @@ export function InsightsLayout() {
     <div className="app-shell insights-shell" ref={page}>
       <header className="insights-header">
         <div className="insights-frame insights-header-inner">
-          <h1>
-            <Link to={'/insights' + search}>
-              <Hanger />
-              Product insights
-            </Link>
-          </h1>
+          <div className="report-brand">
+            <h1>
+              <Link to={'/insights' + search}>
+                <Hanger />
+                Product insights
+              </Link>
+            </h1>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={comparison}
+              onClick={toggleComparison}
+              className="report-switch"
+            >
+              <span aria-hidden="true" />
+              Compare Yes &amp; No
+            </button>
+          </div>
           <Link to="/" className="report-link">
             All views
           </Link>

@@ -7,7 +7,7 @@ import { Meter, SkuPerformanceTable } from './SkuPerformanceTable';
 import { TryOnVolumeChart } from './TryOnVolumeChart';
 
 export function InsightsHome() {
-  const { rows, period, search, asOf } = useReport();
+  const { rows, period } = useReport();
   const report = productReport(rows);
   const { productCount, limited, categories, storeConversionRate } = report;
   const comparison = {
@@ -46,37 +46,48 @@ export function InsightsHome() {
           )}
         </div>
       </section>
-      <div className="report-columns">
-        <section className="insights-panel category-panel" aria-labelledby="categories-title">
-          <h2 id="categories-title" className="insights-panel-title">
-            Browse by category
-          </h2>
-          <div className="category-line category-labels">
-            <span>Category</span>
-            <span>Try-ons</span>
-            <span>Purchase intent</span>
-          </div>
-          {categories.map(({ node, stats }) => (
-            <Link key={node.id} to={catalogHref([node]) + search} className="category-line">
-              <strong>{node.label}</strong>
-              <span>
-                {stats.responses}
-                <span className="visually-hidden"> try-ons</span>
-              </span>
-              {stats.responses ? (
-                <span className="category-rate">
-                  <Meter value={stats.purchaseRate} />
-                  {stats.purchaseRate}%<span className="visually-hidden"> purchase intent</span>
-                </span>
-              ) : (
-                <span>—</span>
-              )}
-            </Link>
-          ))}
-        </section>
-        <TryOnVolumeChart rows={rows} period={period} asOf={asOf} />
-      </div>
+      <CategoryAndVolume categories={categories} />
       <ValueNote rows={rows} />
     </>
+  );
+}
+
+export function CategoryAndVolume({
+  categories,
+}: {
+  categories: ReturnType<typeof productReport>['categories'];
+}) {
+  const { rows, period, search, asOf } = useReport();
+  return (
+    <div className="report-columns">
+      <section className="insights-panel category-panel" aria-labelledby="categories-title">
+        <h2 id="categories-title" className="insights-panel-title">
+          Browse by category
+        </h2>
+        <div className="category-line category-labels">
+          <span>Category</span>
+          <span>Try-ons</span>
+          <span>Purchase intent</span>
+        </div>
+        {categories.map(({ node, stats }) => (
+          <Link key={node.id} to={catalogHref([node]) + search} className="category-line">
+            <strong>{node.label}</strong>
+            <span>
+              {stats.responses}
+              <span className="visually-hidden"> try-ons</span>
+            </span>
+            {stats.responses ? (
+              <span className="category-rate">
+                <Meter value={stats.purchaseRate} />
+                {stats.purchaseRate}%<span className="visually-hidden"> purchase intent</span>
+              </span>
+            ) : (
+              <span>—</span>
+            )}
+          </Link>
+        ))}
+      </section>
+      <TryOnVolumeChart rows={rows} period={period} asOf={asOf} />
+    </div>
   );
 }

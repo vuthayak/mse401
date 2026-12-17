@@ -425,6 +425,160 @@ describe('FR-08b / FR-12 - export CSV with current filters', () => {
   });
 });
 
+describe('Optional Yes and No comparison', () => {
+  const hoodie = {
+    selected_item: ESSENTIAL.selected_item,
+    created_at: NOW_ISO,
+    fabric: 3,
+    fit: 4,
+    colour: 3,
+    price: 3,
+  };
+  // Unequal group sizes make it easy to catch percentages using the wrong denominator.
+  const ratings = [
+    makeInsightFact({ ...hoodie, intent: 'YES', response_count: 8, fabric: 4 }),
+    makeInsightFact({ ...hoodie, intent: 'YES', response_count: 2, price: 1 }),
+    makeInsightFact({ ...hoodie, intent: 'NO', fabric: 5, price: 2, fit: 5 }),
+    makeInsightFact({ ...hoodie, intent: 'NO', response_count: 2, price: 1, fit: 2 }),
+    makeInsightFact({ ...hoodie, intent: 'NO', response_count: 2 }),
+  ];
+
+  function comparisonSwitch() {
+    return screen.getByRole('switch', { name: 'Compare Yes & No' });
+  }
+
+  it('keeps the period and product and restores original fit counts on switching back', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [...ratings, WATERLOO] });
+    renderInsights();
+    await screen.findByText('13 of 18 intended to buy');
+    expect(comparisonSwitch()).not.toBeChecked();
+    await user.click(periodOption('30 days'));
+    await user.click(comparisonSwitch());
+    expect(comparisonSwitch()).toBeChecked();
+    expect(periodOption('30 days')).toBeChecked();
+    const product = screen.getByRole('row', { name: /Essential Full-Zip Hoodie/ });
+    expect(product).toHaveTextContent('80% of Yes vs 20% of No');
+    expect(product).toHaveTextContent('60% of No vs 20% of Yes');
+    await user.click(within(product).getByRole('link'));
+    expect(screen.getByRole('heading', { name: 'Essential Full-Zip Hoodie' })).toHaveFocus();
+    expect(comparisonSwitch()).toBeChecked();
+    const negative = within(screen.getByRole('table', { name: 'Negative ratings' }));
+    const fit = within(negative.getByRole('row', { name: /Fit/ }));
+    expect(fit.getByText('20%')).toBeVisible();
+    expect(fit.getByText('1 of 5')).toBeVisible();
+    await user.click(screen.getByText('How to read these numbers'));
+    expect(screen.getByText(/slightly tight or loose is neutral/i)).toBeVisible();
+    await user.click(comparisonSwitch());
+    expect(comparisonSwitch()).not.toBeChecked();
+    expect(periodOption('30 days')).toBeChecked();
+    expect(screen.getByRole('heading', { name: 'Essential Full-Zip Hoodie' })).toBeVisible();
+    const original = within(screen.getByRole('table', { name: 'Attribute ratings' }));
+    expect(original.getByRole('row', { name: /Fit/ })).toHaveTextContent('100%');
+    expect(screen.getByText('5 of 5 who said No flagged it')).toBeVisible();
+    expect(fetchSurveyCInsights).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a shared comparison and keeps the filters through sizes and back', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: ratings });
+    renderInsights(ESSENTIAL_PATH + '?view=compare&period=7d');
+    const strength = within(await screen.findByRole('region', { name: 'Top strength' }));
+    expect(strength.getByText('Fabric')).toBeVisible();
+    expect(strength.getByText('8 of 10')).toBeVisible();
+    expect(strength.getByText('1 of 5')).toBeVisible();
+    expect(strength.getByText('60 percentage points')).toBeVisible();
+    expect(strength.getByText(/higher for Yes/)).toBeVisible();
+    const issue = within(screen.getByRole('region', { name: 'Top issue' }));
+    expect(issue.getByText('Price')).toBeVisible();
+    expect(issue.getByText('3 of 5')).toBeVisible();
+    expect(issue.getByText('2 of 10')).toBeVisible();
+    expect(issue.getByText('40 percentage points')).toBeVisible();
+    expect(issue.getByText(/higher for No/)).toBeVisible();
+    expect(periodOption('7 days')).toBeChecked();
+    await user.click(periodOption('30 days'));
+    await user.click(screen.getByRole('link', { name: /Black · M/ }));
+    expect(screen.getByRole('heading', { name: 'Black · M' })).toHaveFocus();
+    expect(comparisonSwitch()).toBeChecked();
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+    expect(screen.getByRole('heading', { name: 'Store overview' })).toHaveFocus();
+    expect(comparisonSwitch()).toBeChecked();
+    expect(periodOption('30 days')).toBeChecked();
+    expect(fetchSurveyCInsights).toHaveBeenCalledTimes(1);
+  });
+
+  it('exports the active method and period before and after switching back', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [...ratings, WATERLOO] });
+    renderInsights('/insights?view=compare&period=7d');
+    const product = await screen.findByRole('link', { name: /Essential Full-Zip Hoodie/ });
+    await user.click(exportButton());
+    const [overview, overviewName] = downloadInsightsWorkbook.mock.calls[0];
+    expect(overviewName).toBe('fitting-room-insights-2026-07-25-comparison.csv');
+    expect(overview[0].name).toBe('Intent comparison');
+    const store = overview[0].rows.find(([name]) => name === 'Store');
+    expect(store?.slice(2, 10)).toEqual([15, 10, 5, '66.7%', 'Fabric', 60, 'Price', 40]);
+    await user.click(product);
+    await user.click(exportButton());
+    await user.click(comparisonSwitch());
+    await user.click(exportButton());
+    const [comparison, comparisonName] = downloadInsightsWorkbook.mock.calls[1];
+    const [original, originalName] = downloadInsightsWorkbook.mock.calls[2];
+    expect(originalName).toBe(
+      'fitting-room-insights-hoodies-zip-hoodies-essential-zip-hoodie-2026-07-25.csv',
+    );
+    expect(comparisonName).toBe(originalName.replace('.csv', '-comparison.csv'));
+    const fit = comparison[1].rows.find(
+      ([name, attribute]) => name === 'Essential Full-Zip Hoodie' && attribute === 'Fit',
+    );
+    expect(fit?.[5]).toBe('20%');
+    expect(original[1].rows.find(([name]) => name === 'Fit')?.[2]).toBe('100%');
+    expect(original[0].rows).toContainEqual(['Period: 7 days']);
+  });
+
+  it('allows switching before the first response without inventing a report', async () => {
+    const user = userEvent.setup();
+    fetchSurveyCInsights.mockResolvedValueOnce({ status: 'ok', rows: [] });
+    renderInsights();
+    await screen.findByText(/No feedback yet/);
+    await user.click(comparisonSwitch());
+    expect(comparisonSwitch()).toBeChecked();
+    expect(screen.getByRole('status')).toHaveTextContent('No feedback yet');
+    expect(exportButton()).toBeDisabled();
+    expect(fetchSurveyCInsights).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows one-sided feedback and distinguishes missing ratings from zero', async () => {
+    const user = userEvent.setup();
+    renderInsights('/insights?view=compare&period=7d');
+    const limited = within(await screen.findByRole('table', { name: 'Limited feedback' }));
+    await user.click(limited.getByRole('link', { name: /Essential Full-Zip Hoodie/ }));
+    expect(screen.getByRole('heading', { name: 'Too early to compare' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Top issue' })).toBeNull();
+    const negative = within(screen.getByRole('table', { name: 'Negative ratings' }));
+    const fit = within(negative.getByRole('row', { name: /Fit/ }));
+    expect(fit.getByText('6 of 6')).toBeVisible();
+    expect(fit.getByText('No data')).toBeVisible();
+    expect(fit.queryByText('0%')).toBeNull();
+  });
+
+  it('shows tied strengths and distinguishes a small gap from too little feedback', async () => {
+    fetchSurveyCInsights.mockResolvedValueOnce({
+      status: 'ok',
+      rows: [
+        makeInsightFact({ ...hoodie, intent: 'YES', response_count: 5, colour: 4, fabric: 5 }),
+        makeInsightFact({ ...hoodie, intent: 'NO', response_count: 5 }),
+      ],
+    });
+    renderInsights('/insights?view=compare');
+    const strength = await screen.findByRole('region', { name: 'Top strength' });
+    expect(strength).toHaveTextContent('Fabric & Colour');
+    expect(screen.getByRole('region', { name: 'Top issue' })).toHaveTextContent('No clear issue');
+    expect(screen.getByRole('table', { name: 'Positive ratings' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Too early to compare' })).toBeNull();
+  });
+});
+
 describe('FR-02a (Not started) - unique session identifier', () => {
   it.todo(
     'Every fitting-room visit generates exactly one session ID, persisting for the duration of that visit.',

@@ -89,7 +89,7 @@ function AttributeRatings({ rows, stats }: { rows: SurveyCInsightRow[]; stats: S
   );
 }
 
-function ProductBreakdown({ node, rows }: { node: CatalogNode; rows: SurveyCInsightRow[] }) {
+export function ProductBreakdown({ node, rows }: { node: CatalogNode; rows: SurveyCInsightRow[] }) {
   const { path, search } = useReport();
   const variations = node.level === 'sku';
   const heading = variations
