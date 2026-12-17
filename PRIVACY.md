@@ -9,6 +9,7 @@ This capstone is a public prototype for synthetic data. It collects product feed
 - Survey C stores a response ID, visit ID, timestamp, variation, four ratings and stated purchase intent. Archived survey versions have separate tables. There is no purchase history or payment data.
 - Matching sends the variation and four ratings to a Supabase database function. It does not send the visit ID to the matcher or call an external AI service.
 - The browser keeps answers and retries in memory. Closing or reloading the page can discard unsaved answers. An active room assignment can be loaded again from Supabase. Reloading does not clear the room.
+- Choosing Original or Studio saves only that display preference in browser local storage under `mse401.visualStyle`. It stays on the device until changed or cleared and is never sent to Supabase.
 
 ## Access boundaries
 

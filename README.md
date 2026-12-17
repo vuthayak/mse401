@@ -6,6 +6,8 @@ This MSE 401 capstone connects a fitting-room tablet, an attendant queue and a r
 
 ## Using the demo
 
+Use **Original** or **Studio** at the top of any screen to switch designs. The first visit uses Original. Each browser remembers its own choice when local storage is available. Switching leaves the current visit, requests and report filters in place. The **New view** switch inside Product insights changes the analytics comparison independently.
+
 Open the following routes after the site's base URL (`/mse401/` on Pages).
 
 | Route | How to use it |

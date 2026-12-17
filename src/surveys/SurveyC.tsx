@@ -5,6 +5,7 @@ import { PrivacyNotice } from '../components/PrivacyNotice';
 import { getFittingRoom } from '../lib/fittingRoom';
 import { SurveyScaleMulti } from './SurveyScaleMulti';
 import './shopper.css';
+import '../studio/shopper.css';
 
 export function SurveyC() {
   const [params] = useSearchParams();

@@ -1,0 +1,151 @@
+/* One aligned queue. Keep the room and wait time together on a tablet. */
+html[data-look='studio'] .attendant-shell {
+  --insights-surface-muted: #f2f1eb;
+  --insights-border: var(--rule);
+  --insights-border-soft: var(--rule);
+  --insights-border-strong: #848d80;
+  --insights-positive-text: var(--action);
+  --insights-positive-bg: var(--action-muted);
+  --staff-width: 1200px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-look='studio'] .attendant-eyebrow {
+  color: var(--action);
+  font-weight: 650;
+  letter-spacing: .16em;
+}
+html[data-look='studio'] .attendant-title {
+  font: 400 clamp(27px, 3.2vw, 36px)/1.1 var(--serif);
+  letter-spacing: -.03em;
+}
+html[data-look='studio'] .attendant-section-title {
+  font-size: 19px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+html[data-look='studio'] .attendant-shell :is(button, input, img, .attendant-card,
+  .attendant-cart-card, .attendant-checkin, .attendant-checkin-room-pill,
+  .attendant-checkin-row, .attendant-checkin-staging-item, .attendant-size-badge) {
+  border-radius: var(--control-radius);
+  border-width: 1px;
+}
+html[data-look='studio'] .attendant-shell img {
+  background: var(--insights-surface-muted);
+  border: 0;
+  object-fit: contain;
+}
+
+/* The selected room stays recognizable while the motion underline moves. */
+html[data-look='studio'] .attendant-room-strip { gap: 6px; }
+html[data-look='studio'] .attendant-room-tile--occupied { background: var(--action-muted); }
+html[data-look='studio'] .attendant-shell .attendant-room-tile--selected {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--surface);
+}
+html[data-look='studio'] .attendant-room-tile--selected span { color: inherit; }
+html[data-look='studio'] .attendant-room-pill {
+  inset: auto 36% 3px;
+  height: 2px;
+  border: 0;
+  background: var(--surface);
+}
+html[data-look='studio'] .attendant-checkin-toggle { color: var(--action); }
+html[data-look='studio'] .attendant-checkin-chevron {
+  color: var(--action);
+  background: transparent;
+  font-size: 24px;
+  font-weight: 400;
+}
+html[data-look='studio'] .attendant-checkin-room-pill {
+  box-shadow: none;
+  border: 1px solid var(--action);
+}
+html[data-look='studio'] .attendant-shell .attendant-checkin-search {
+  background: var(--surface);
+  border-color: var(--insights-border-strong);
+}
+
+html[data-look='studio'] .attendant-list {
+  gap: 0;
+  border-block: 1px solid var(--rule);
+  background: var(--surface);
+}
+html[data-look='studio'] .attendant-shell .attendant-card {
+  border: 0;
+  border-radius: 0;
+  padding-inline: 16px;
+}
+html[data-look='studio'] .attendant-card + .attendant-card { border-top: 1px solid var(--rule); }
+html[data-look='studio'] .attendant-card--handled { opacity: 1; background: var(--canvas); }
+html[data-look='studio'] .attendant-card-room { font-weight: 630; }
+html[data-look='studio'] .attendant-card-title { font-weight: 590; }
+html[data-look='studio'] .attendant-card-chips { align-items: center; }
+html[data-look='studio'] .attendant-size-badge { background: var(--action); min-height: 29px; }
+html[data-look='studio'] .attendant-shell :is(.attendant-cart-status,.attendant-status-chip,.attendant-kind-chip) {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+html[data-look='studio'] .attendant-shell .attendant-status-chip { font-weight: 650; color: var(--ink); }
+html[data-look='studio'] .attendant-shell .attendant-action { font-weight: 580; }
+html[data-look='studio'] .attendant-cart-items { gap: 0; }
+html[data-look='studio'] .attendant-cart-item {
+  align-items: center;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 12px 0;
+  background: transparent;
+}
+html[data-look='studio'] .attendant-cart-item:last-child { padding-bottom: 0; }
+html[data-look='studio'] .attendant-cart-item-chips { gap: 10px; }
+html[data-look='studio'] .attendant-cart-item .attendant-size-badge {
+  min-width: 30px;
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: 14px;
+  background: var(--action-muted);
+  color: var(--action);
+}
+html[data-look='studio'] .attendant-cart-timer { color: var(--action); font-weight: 550; }
+
+@media (min-width: 720px) {
+  html[data-look='studio'] .attendant-header-inner > div:first-child {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    column-gap: 16px;
+  }
+  html[data-look='studio'] .attendant-eyebrow { grid-column: 1 / -1; }
+  html[data-look='studio'] .attendant-card-main {
+    display: grid;
+    grid-template-columns: clamp(112px, 12vw, 138px) auto minmax(0, 1fr);
+    gap: 4px 16px;
+    align-content: center;
+  }
+  html[data-look='studio'] .attendant-card-body { display: contents; }
+  html[data-look='studio'] .attendant-card-body > * { grid-column: 3; }
+  html[data-look='studio'] .attendant-card-body > .attendant-card-top {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  html[data-look='studio'] .attendant-card-thumb { grid-column: 2; grid-row: 1 / span 3; }
+}
+
+@media (hover: hover) {
+  html[data-look='studio'] .attendant-shell .attendant-room-tile:hover { border-color: var(--action); }
+  html[data-look='studio'] .attendant-checkin-toggle:enabled:hover { background: var(--action-muted); }
+  html[data-look='studio'] .attendant-action--deliver:enabled:hover { background: var(--action-strong); }
+  html[data-look='studio'] .attendant-action--stock:enabled:hover { background: #fbede7; }
+}
+@media (prefers-contrast: more) {
+  html[data-look='studio'] .attendant-shell { --rule: #76796e; }
+}

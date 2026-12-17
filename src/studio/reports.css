@@ -1,0 +1,47 @@
+/* Retain both calculation methods. Keep numbers and group labels in the UI typeface. */
+html[data-look='studio'] .insights-shell {
+  --concern: #9b472a;
+  --quiet: #e8e8df;
+  --trend-no: #837e71;
+}
+html[data-look='studio'] .insights-header { background: transparent; }
+html[data-look='studio'] .insights-header h1 { font-weight: 510; letter-spacing: -.035em; }
+html[data-look='studio'] .insights-header h1 svg { stroke-width: 1.8; width: 31px; }
+html[data-look='studio'] .report-button:not(.report-export) { background: var(--surface); border-color: #aaa99f; }
+html[data-look='studio'] .insights-shell :is(.report-link,.report-button) { font-weight: 530; }
+html[data-look='studio'] .report-toolbar h2 {
+  font: 400 clamp(32px, 3.5vw, 46px)/1.08 var(--serif);
+  color: var(--action-strong); letter-spacing: -.04em;
+}
+html[data-look='studio'] .insights-shell :is(.report-period,.report-period span,.report-thumb,.report-warning) { border-radius: var(--control-radius); }
+html[data-look='studio'] .report-period { background: var(--cloth); border: 1px solid var(--rule); gap: 2px; }
+html[data-look='studio'] .report-period span { padding-block: 10px; font-weight: 500; }
+html[data-look='studio'] .report-period input:checked + span { background: var(--action); color: var(--surface); box-shadow: none; }
+html[data-look='studio'] .insights-shell :is(.insights-panel,.report-summary) {
+  border-radius: var(--control-radius);
+  border-color: var(--rule);
+  box-shadow: none;
+}
+html[data-look='studio'] .insights-shell :is(.report-summary,.compare-overview) {
+  border-top: 2px solid var(--action);
+}
+html[data-look='studio'] .report-section-head h2 {
+  font: 400 clamp(26px, 2.25vw, 32px)/1.14 var(--serif); letter-spacing: -.035em;
+}
+html[data-look='studio'] .insights-panel-title { font-weight: 550; }
+html[data-look='studio'] .insights-shell :is(.insights-kpi dd:first-of-type,.compare-lead,.compare-none) {
+  font-weight: 530; letter-spacing: -.04em;
+}
+html[data-look='studio'] .insights-shell :is(.insights-kpi dt, .compare-summary h3:not(.insights-panel-title)) {
+  font-size: 13px; font-weight: 570; letter-spacing: .06em; text-transform: uppercase;
+}
+html[data-look='studio'] .insights-shell :is(.report-meter, .report-meter span) { border-radius: 1px; }
+html[data-look='studio'] .insights-shell .report-thumb { background: var(--cloth); mix-blend-mode: multiply; }
+html[data-look='studio'] .insights-shell :is(.product-signal strong,tbody th,.compare-rate strong,.product-table td:nth-child(2) strong) { font-weight: 550; }
+html[data-look='studio'] .insights-shell .compare-pair + .compare-pair .report-meter span { background: #837e71; }
+html[data-look='studio'] .insights-shell .insights-trend { --trend-no: #837e71; }
+html[data-look='studio'] .insights-shell .performance { border-top: 2px solid var(--measure); }
+html[data-look='studio'] .insights-shell .performance h3 { font-weight: 580; }
+@media (max-width: 520px) {
+  html[data-look='studio'] .insights-shell :is(.insights-kpi dt, .compare-summary h3:not(.insights-panel-title)) { font-size: 12px; }
+}

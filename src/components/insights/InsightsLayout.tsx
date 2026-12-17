@@ -27,6 +27,7 @@ import {
 } from '../../lib/exportInsights';
 import { PeriodSelector } from './PeriodSelector';
 import './insights.css';
+import '../../studio/reports.css';
 
 interface Report {
   asOf: Date;

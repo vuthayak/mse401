@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Landing } from './components/Landing';
+import { VisualStyle } from './components/VisualStyle';
 import { recoverInsightsImport } from './lib/recoverInsightsImport';
 
 // Only load the kiosk, staff tools or analytics when a visitor opens that view.
@@ -36,19 +37,21 @@ class RouteBoundary extends Component<{ children: ReactNode }> {
 export function App() {
   return (
     <HashRouter>
-      <RouteBoundary>
-        <Suspense fallback={<main className="landing-main" role="status">Loading…</main>}>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/survey-a" element={<SurveyA />} />
-            <Route path="/survey-b" element={<SurveyB />} />
-            <Route path="/survey-c" element={<SurveyC />} />
-            <Route path="/attendant" element={<AttendantScreen />} />
-            <Route path="/insights/*" element={<InsightsRoutes />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-      </RouteBoundary>
+      <VisualStyle>
+        <RouteBoundary>
+          <Suspense fallback={<main className="landing-main" role="status">Loading…</main>}>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/survey-a" element={<SurveyA />} />
+              <Route path="/survey-b" element={<SurveyB />} />
+              <Route path="/survey-c" element={<SurveyC />} />
+              <Route path="/attendant" element={<AttendantScreen />} />
+              <Route path="/insights/*" element={<InsightsRoutes />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </RouteBoundary>
+      </VisualStyle>
     </HashRouter>
   );
 }

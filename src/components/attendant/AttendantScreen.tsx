@@ -22,6 +22,7 @@ import { CheckInPanel } from './CheckInPanel';
 import { RequestCard, type ExitDirection } from './RequestCard';
 import { RoomCartCard } from './RoomCartCard';
 import { RoomStrip, type RoomFilter } from './RoomStrip';
+import '../../studio/staff.css';
 
 const RECENT_LIMIT = 8;
 const TICK_MS = 1000;

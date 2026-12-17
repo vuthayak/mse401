@@ -1,0 +1,190 @@
+/* A boutique fitting room. Collect the controls close to the garment. */
+html[data-look='studio'] .shopper {
+  --tablet-width: 1160px;
+  --panel-pad: clamp(20px, 3vw, 38px);
+  --control-radius: 4px;
+  --ink: #202721;
+}
+html[data-look='studio'] .shopper .room-bar {
+  min-height: 66px;
+  width: min(calc(100% - var(--gutter) * 2), var(--tablet-width));
+  border-bottom: 1px solid var(--rule);
+  padding-inline: 0;
+}
+html[data-look='studio'] .room-bar span { color: var(--action); gap: 14px; font-weight: 560; }
+html[data-look='studio'] .room-bar svg { width: 31px; stroke-width: 1.8; }
+html[data-look='studio'] .room-bar a { font-size: 15px; color: var(--action); text-decoration: none; }
+html[data-look='studio'] .shopper .room-bar a::before { content: '←' / ''; margin-right: 8px; }
+html[data-look='studio'] .shopper .survey-main {
+  width: min(calc(100% - var(--gutter) * 2), var(--tablet-width));
+  background: transparent;
+  padding-inline: 0;
+  border-radius: 0;
+}
+html[data-look='studio'] .shopper :is(.item-selection-heading, .visit-intro h1, .feedback-prompt, .recommender-title) {
+  font: 400 clamp(36px, 4vw, 52px)/1.05 var(--serif);
+  letter-spacing: -.045em;
+  color: var(--action-strong);
+}
+html[data-look='studio'] .shopper :is(.choice-btn, .size-chip, .text-btn) { font-weight: 530; }
+html[data-look='studio'] .shopper :is(.choice-btn,.size-chip):disabled { color: #61675f; background: #e9e8e1; }
+html[data-look='studio'] .shopper :is(.choice-btn,.size-chip):focus-visible { outline-offset: 2px; }
+html[data-look='studio'] .shopper .cart-item-feedback { background: var(--action); color: var(--surface); }
+html[data-look='studio'] .shopper :is(.cart-item-size,.finish-visit):enabled {
+  color: var(--action);
+  border: 1px solid var(--action);
+  background: transparent;
+}
+html[data-look='studio'] .shopper .cart-item-size[aria-expanded=true]:enabled,
+html[data-look='studio'] .shopper :is(.cart-item-size,.finish-visit):hover:enabled {
+  color: var(--action-strong);
+  background: var(--action-muted);
+}
+html[data-look='studio'] .shopper .cart-size-panel { padding: 14px; background: var(--cloth); }
+html[data-look='studio'] .shopper .cart-size-panel .size-chip { flex: 1; padding-inline: 8px; }
+@media (min-width: 736px) and (max-width: 880px) {
+  html[data-look='studio'] .shopper .cart-size-panel { padding-inline: 8px; }
+  html[data-look='studio'] .shopper .cart-size-panel .size-chip { padding-inline: 4px; font-size: 15px; }
+}
+html[data-look='studio'] .shopper .cart-item-recommendations { color: var(--surface); background: var(--action); }
+html[data-look='studio'] .shopper .finish-visit { margin-top: 20px; }
+html[data-look='studio'] .shopper .item-selection-header { margin-bottom: 24px; }
+html[data-look='studio'] .shopper .item-selection-title { font-weight: 530; }
+html[data-look='studio'] .shopper :is(.item-selection-thumb, .product-header-thumb) {
+  background: #eeeeef;
+  border-radius: 3px;
+  overflow: hidden;
+}
+html[data-look='studio'] .shopper img[src$="/waterloo-hoodie.png"] { mix-blend-mode: multiply; }
+html[data-look='studio'] .shopper .visit-intro {
+  max-width: 580px;
+  bottom: 0;
+  margin-block: auto;
+  padding-block: 24px;
+}
+html[data-look='studio'] .shopper .visit-intro-lead { color: var(--ink); font-size: 18px; }
+html[data-look='studio'] .shopper .notice-details strong { font-size: 16px; font-weight: 600; }
+html[data-look='studio'] .shopper .visit-intro > p:last-of-type { color: var(--secondary); }
+html[data-look='studio'] .shopper .visit-intro button::after { content: ' →' / ''; margin-left: 10px; }
+html[data-look='studio'] .shopper .notice-details { gap: 14px; margin-top: 18px; padding-block: 18px; }
+@media (min-width: 900px), (min-width: 700px) and (min-height: 940px) {
+  html[data-look='studio'] .shopper .visit-intro::before {
+    content: '';
+    display: block;
+    background: var(--cloth) url('./folded.jpg') center center / cover;
+  }
+}
+@media (min-width: 700px) and (max-width: 899px) and (min-height: 940px) {
+  html[data-look='studio'] .shopper .visit-intro::before {
+    height: 24dvh;
+    margin-bottom: 28px;
+  }
+}
+@media (min-width: 900px) {
+  html[data-look='studio'] .shopper .visit-intro {
+    --image-width: 40%;
+    max-width: 1060px;
+    position: relative;
+    padding-left: calc(var(--image-width) + 6%);
+    padding-block: clamp(32px, 7vh, 76px);
+  }
+  html[data-look='studio'] .shopper .visit-intro::before {
+    position: absolute;
+    left: 0; top: 5%; bottom: 5%;
+    width: var(--image-width);
+  }
+}
+@media (min-width: 736px) {
+  html[data-look='studio'] .shopper .cart-item-selection .item-selection-list:has(.cart-item-row:nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    justify-content: start;
+    gap: clamp(16px,2vw,26px);
+  }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .cart-item-row {
+    grid-column: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: 0;
+    border: none;
+    min-width: 0;
+  }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .cart-item-select {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+  }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .item-selection-thumb {
+    width: 100%; height: clamp(150px, 28dvh, 315px);
+  }
+  html[data-look='studio'] .shopper .cart-item-select .item-selection-title { text-wrap: balance; }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .cart-item-actions {
+    display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px;
+  }
+  html[data-look='studio'] .shopper .cart-item-row :is(.cart-item-feedback,.cart-item-recommendations) { grid-column: 1 / -1; grid-row: 1; }
+  html[data-look='studio'] .shopper .cart-item-row .cart-item-size:not(:has(~ .cart-item-skip)) { grid-column: 1/-1; }
+  html[data-look='studio'] .shopper .cart-item-skip { text-decoration: underline; text-underline-offset: 4px; }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .cart-item-size { padding-inline: 8px; }
+}
+@media (min-width: 736px) and (max-width: 1010px) {
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .item-selection-title { min-height: 2.5em; }
+}
+
+/* A consistent reading order from the garment through ratings to purchase intent. */
+html[data-look='studio'] .shopper .survey-feedback { padding-top: 6px; }
+html[data-look='studio'] .shopper .feedback-prompt { font-size: clamp(30px,3vw,42px); }
+html[data-look='studio'] .shopper .scale-options { border-color: #898a7e; background: var(--surface); }
+html[data-look='studio'] .shopper .scale-option:not(.selected):not(:hover) { background: transparent; }
+html[data-look='studio'] .shopper .scale-option + .scale-option { border-left-color: #898a7e; }
+html[data-look='studio'] .shopper .scale-option:first-child { border-radius: 3px 0 0 3px; }
+html[data-look='studio'] .shopper .scale-option:last-child { border-radius: 0 3px 3px 0; }
+html[data-look='studio'] .shopper .scale-option.selected { box-shadow: none; font-weight: 600; }
+html[data-look='studio'] .shopper .feedback-intent h2 { font-weight: 540; }
+html[data-look='studio'] .shopper .product-header-name { font-weight: 550; }
+html[data-look='studio'] .shopper .feedback-back { font-size: 15px; }
+@media (min-width: 980px) {
+  html[data-look='studio'] .shopper .survey-feedback {
+    display: grid;
+    grid-template-columns: 27% 1fr;
+    gap: 0 clamp(28px, 4vw, 64px);
+  }
+  html[data-look='studio'] .shopper .survey-feedback > .feedback-back { grid-column: span 2; justify-self: start; margin-bottom: 12px; }
+  html[data-look='studio'] .shopper .survey-feedback > .product-header {
+    grid-row: span 2; display: flex; flex-direction: column;
+    align-self: start; align-items: stretch; margin-top: 0;
+  }
+  html[data-look='studio'] .shopper .survey-feedback .product-header-thumb {
+    height: clamp(210px, 36dvh, 360px); width: 100%;
+  }
+  html[data-look='studio'] .shopper .scale-row { grid-template-columns: 78px minmax(0,1fr); }
+  html[data-look='studio'] .shopper .scale-option-label { font-size: 15px; }
+  html[data-look='studio'] .shopper .feedback-intent { grid-template-columns: 1fr; gap: 5px; margin-top: 8px; }
+  html[data-look='studio'] .shopper .feedback-intent .intent-choices { grid-area: auto; width: 100%; margin-top: 9px; }
+}
+html[data-look='studio'] .shopper .recommender-card .product-header-thumb { height: clamp(135px, 21dvh, 225px); }
+html[data-look='studio'] .shopper .recommender-card .product-header-name { font-weight: 560; }
+html[data-look='studio'] .shopper .recommender-rank { color: var(--copper); }
+html[data-look='studio'] .shopper .request-btn { border-radius: var(--control-radius); }
+@media (min-width: 920px) {
+  html[data-look='studio'] .shopper .size-request-panel {
+    display: grid; grid-template-columns: 1fr auto;
+    column-gap: 24px; align-items: center;
+  }
+  html[data-look='studio'] .shopper .size-request-heading { align-self: end; }
+  html[data-look='studio'] .shopper .size-request-subtitle { align-self: start; margin: 0; }
+  html[data-look='studio'] .shopper .size-request-panel .size-request-chips { grid-area: 1 / 2 / 3 / 3; }
+  html[data-look='studio'] .shopper .size-request-status { grid-column: 1 / -1; }
+}
+@media (max-height: 800px) and (min-width:736px) {
+  html[data-look='studio'] .shopper .room-bar { min-height: 54px; }
+  html[data-look='studio'] .shopper .item-selection-header { margin-bottom: 16px; }
+  html[data-look='studio'] .shopper .survey-main:has(.cart-item-selection) { padding-block: 17px 5px; }
+  html[data-look='studio'] .shopper .item-selection-list:has(.cart-item-row:nth-child(2)) .item-selection-thumb { height: 25dvh; }
+  html[data-look='studio'] .shopper .recommender-card .product-header-thumb { height: clamp(108px, 20dvh, 154px); }
+}
+@media (max-width:735px) {
+  html[data-look='studio'] .shopper .room-bar { min-height: 58px; }
+  html[data-look='studio'] .shopper .cart-item-actions { gap: 4px; }
+}
